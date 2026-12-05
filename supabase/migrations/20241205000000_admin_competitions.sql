@@ -32,4 +32,4 @@ CREATE INDEX IF NOT EXISTS idx_competitions_published
 DROP POLICY IF EXISTS "Public can read published competitions" ON competitions;
 
 CREATE POLICY "Public can read published competitions" ON competitions
-    FOR SELECT USING (is_published = TRUE AND status NOT IN ('cancelled', 'paused'));
+    FOR SELECT USING (is_published = TRUE AND status::text NOT IN ('cancelled', 'paused'));

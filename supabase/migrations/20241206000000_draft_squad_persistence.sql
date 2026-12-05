@@ -8,6 +8,27 @@ ALTER TABLE public.coins ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAU
 COMMENT ON COLUMN public.coins.is_test IS 'True only for explicitly labelled development/test catalogue rows. Test rows must never be treated as production gameplay coins.';
 COMMENT ON COLUMN public.coins.fp_price IS 'Fantasy Points price. NULL means unpriced/unapproved. For is_test=true rows this is a development-only FP value.';
 
+CREATE TABLE IF NOT EXISTS public.app_runtime_flags (
+  key TEXT PRIMARY KEY,
+  bool_value BOOLEAN NOT NULL DEFAULT FALSE,
+  description TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.app_runtime_flags ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Service role full access app runtime flags" ON public.app_runtime_flags;
+CREATE POLICY "Service role full access app runtime flags" ON public.app_runtime_flags
+  FOR ALL USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
+REVOKE ALL ON TABLE public.app_runtime_flags FROM PUBLIC;
+REVOKE ALL ON TABLE public.app_runtime_flags FROM anon;
+REVOKE ALL ON TABLE public.app_runtime_flags FROM authenticated;
+GRANT ALL ON TABLE public.app_runtime_flags TO service_role;
+INSERT INTO public.app_runtime_flags (key, bool_value, description)
+VALUES ('draft_test_catalogue_enabled', FALSE, 'When true, save_draft_squad may accept coins where is_test=true. Intended for local/dev environments only.')
+ON CONFLICT (key) DO NOTHING;
+DROP TRIGGER IF EXISTS update_app_runtime_flags_updated_at ON public.app_runtime_flags;
+CREATE TRIGGER update_app_runtime_flags_updated_at BEFORE UPDATE ON public.app_runtime_flags
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+
 DROP POLICY IF EXISTS "Public can read active coins" ON public.coins;
 DROP POLICY IF EXISTS "Public can read active non-test coins" ON public.coins;
 
@@ -35,27 +56,6 @@ CREATE POLICY "Public can read active coins" ON public.coins
       OR (is_test = TRUE AND public.draft_test_catalogue_enabled())
     )
   );
-
-CREATE TABLE IF NOT EXISTS public.app_runtime_flags (
-  key TEXT PRIMARY KEY,
-  bool_value BOOLEAN NOT NULL DEFAULT FALSE,
-  description TEXT,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-ALTER TABLE public.app_runtime_flags ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Service role full access app runtime flags" ON public.app_runtime_flags;
-CREATE POLICY "Service role full access app runtime flags" ON public.app_runtime_flags
-  FOR ALL USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
-REVOKE ALL ON TABLE public.app_runtime_flags FROM PUBLIC;
-REVOKE ALL ON TABLE public.app_runtime_flags FROM anon;
-REVOKE ALL ON TABLE public.app_runtime_flags FROM authenticated;
-GRANT ALL ON TABLE public.app_runtime_flags TO service_role;
-INSERT INTO public.app_runtime_flags (key, bool_value, description)
-VALUES ('draft_test_catalogue_enabled', FALSE, 'When true, save_draft_squad may accept coins where is_test=true. Intended for local/dev environments only.')
-ON CONFLICT (key) DO NOTHING;
-DROP TRIGGER IF EXISTS update_app_runtime_flags_updated_at ON public.app_runtime_flags;
-CREATE TRIGGER update_app_runtime_flags_updated_at BEFORE UPDATE ON public.app_runtime_flags
-  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
 CREATE UNIQUE INDEX IF NOT EXISTS squads_one_draft_per_user_idx ON public.squads (user_id) WHERE competition_id IS NULL AND is_snapshot = FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS squad_coins_one_captain_per_squad_idx ON public.squad_coins (squad_id) WHERE is_captain = TRUE;
