@@ -1,4 +1,4 @@
-import { formatUSDC, parseUSDC, formatAddress, formatFP, calculatePercentageChange } from '../utils';
+import { formatUSDC, parseUSDC, formatAddress, formatFP, calculatePercentageChange } from '@/lib/utils';
 
 describe('utils', () => {
   describe('formatUSDC', () => {

@@ -1,4 +1,4 @@
-import { validateSquad, getAvailableCoinsByCategory, calculateSquadFP, isSquadComplete, SQUAD_BUDGET_FP, CATEGORIES } from '../squad-validation';
+import { validateSquad, getAvailableCoinsByCategory, calculateSquadFP, isSquadComplete, SQUAD_BUDGET_FP, CATEGORIES } from '@/lib/squad-validation';
 import type { Coin, CoinCategory } from '@/types';
 
 let idCounter = 0;

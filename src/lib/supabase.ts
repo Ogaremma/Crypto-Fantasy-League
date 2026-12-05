@@ -5,4 +5,4 @@
  * - `@/lib/supabase/client` for Client Components
  * - `@/lib/supabase/server` for Server Components / Actions / Route Handlers
  */
-export { getSupabaseBrowserClient } from './supabase/client';
+export { getSupabaseBrowserClient } from '@/lib/supabase/client';

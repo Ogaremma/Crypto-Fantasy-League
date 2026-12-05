@@ -21,11 +21,25 @@
     ],
     "paths": {
       "@/*": ["./src/*"],
+      "@/lib/auth/validation": ["./shared/auth/validation.ts"],
+      "@/lib/auth/action-state": ["./shared/auth/action-state.ts"],
+      "@/lib/auth/roles": ["./shared/auth/roles.ts"],
+      "@/lib/auth/route-access": ["./shared/auth/route-access.ts"],
+      "@/lib/auth/guards": ["./backend/auth/guards.ts"],
+      "@/lib/auth/rate-limit": ["./backend/auth/rate-limit.ts"],
+      "@/lib/supabase/server": ["./backend/supabase/server.ts"],
+      "@/lib/supabase/client": ["./frontend/lib/supabase/client.ts"],
+      "@/lib/admin/*": ["./backend/admin/*"],
+      "@/lib/wallet/*": ["./backend/wallet/*"],
       "@/lib/*": ["./src/lib/*"],
       "@/components/*": ["./src/components/*"],
       "@/hooks/*": ["./src/hooks/*"],
-      "@/types/*": ["./src/types/*"],
-      "@/contracts/*": ["./contracts/*"]
+      "@/types/*": ["./shared/types/*"],
+      "@/types": ["./shared/types/index.ts"],
+      "@/contracts/*": ["./contracts/*"],
+      "@shared/*": ["./shared/*"],
+      "@backend/*": ["./backend/*"],
+      "@frontend/*": ["./frontend/*"]
     },
     "baseUrl": "."
   },
