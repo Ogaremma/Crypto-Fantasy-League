@@ -9,6 +9,7 @@ export interface Coin {
   fpPrice: number;
   iconUrl?: string;
   isActive: boolean;
+  isTest?: boolean;
 }
 
 export interface Squad {

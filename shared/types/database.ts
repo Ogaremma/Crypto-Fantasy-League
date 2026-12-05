@@ -19,6 +19,7 @@ export interface Database {
           fp_price: number | null;
           icon_url: string | null;
           is_active: boolean;
+          is_test: boolean;
           price_provider: string;
           price_provider_id: string | null;
           created_at: string;
@@ -33,6 +34,7 @@ export interface Database {
           fp_price?: number | null;
           icon_url?: string | null;
           is_active?: boolean;
+          is_test?: boolean;
           price_provider?: string;
           price_provider_id?: string | null;
           created_at?: string;
@@ -47,6 +49,7 @@ export interface Database {
           fp_price?: number | null;
           icon_url?: string | null;
           is_active?: boolean;
+          is_test?: boolean;
           price_provider?: string;
           price_provider_id?: string | null;
           created_at?: string;
