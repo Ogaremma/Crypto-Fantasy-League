@@ -64,10 +64,8 @@ export function validatePriceFreshness(timestamp: Date, maxAgeMinutes = 10): boo
   return ageMinutes <= maxAgeMinutes;
 }
 
-export function calculatePercentageChange(openPrice: number, closePrice: number): number {
-  if (openPrice === 0) return 0;
-  return ((closePrice - openPrice) / openPrice) * 100;
-}
+import { calculatePercentageChange } from './utils';
+export { calculatePercentageChange };
 
 export function calculateCoinScore(openPrice: number, closePrice: number, isCaptain: boolean): number {
   const percentageChange = calculatePercentageChange(openPrice, closePrice);

@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { getAdminSummary, getCurrentProfile } from '@/lib/auth/guards';
-import { getAdminCompetitionCounts } from '@/lib/admin/data';
-import { roleLabel } from '@/lib/auth/roles';
+import { getAdminSummary, getCurrentProfile } from '@backend/auth/guards';
+import { getAdminCompetitionCounts } from '@backend/admin/data';
+import { roleLabel } from '@shared/auth/roles';
 
 export default async function AdminOverviewPage() {
   const [summary, profile, competitionCounts] = await Promise.all([

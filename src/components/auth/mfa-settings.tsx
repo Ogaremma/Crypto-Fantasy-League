@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { getSupabaseBrowserClient } from '@frontend/lib/supabase/client';
 
 type Enrolling = {
   factorId: string;

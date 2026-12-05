@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { LoginForm } from '@/components/auth/login-form';
-import { sanitizeNextPath } from '@/lib/auth/validation';
+import { sanitizeNextPath } from '@shared/auth/validation';
 
 export const metadata: Metadata = {
   title: 'Log in | Crypto Fantasy League',

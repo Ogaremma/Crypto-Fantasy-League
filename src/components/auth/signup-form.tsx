@@ -4,14 +4,14 @@ import { useFormState } from "react-dom";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { signUpAction, } from "@/app/(auth)/actions";
-import type { AuthState } from "@/lib/auth/action-state";
+import type { AuthState } from "@shared/auth/action-state";
 import {
   getPasswordStrength,
   isValidUsernameFormat,
   isReservedUsername,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
-} from "@/lib/auth/validation";
+} from "@shared/auth/validation";
 import { AuthField, PasswordField } from "./auth-field";
 import { SubmitButton } from "./submit-button";
 import { TurnstileCaptcha, useTurnstile } from "./turnstile";

@@ -1,4 +1,4 @@
-import { getSupabaseServiceClient } from '@/lib/supabase/server';
+import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database } from '@/types/database';
 
 export type AdminCompetition = Database['public']['Tables']['competitions']['Row'];

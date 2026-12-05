@@ -6,19 +6,19 @@ import {
   normalizeUsername,
   sanitizeNextPath,
   validateSignUpInput,
-} from '@/lib/auth/validation';
+} from '@shared/auth/validation';
 import {
   buildLoginRedirect,
   isAdminPath,
   isAuthPath,
   isProtectedPath,
-} from '@/lib/auth/route-access';
-import { canAccessAdmin, canManageRoles, isAdminRole, roleLabel } from '@/lib/auth/roles';
-import { rateLimit, resetRateLimitForTests } from '@/lib/auth/rate-limit';
+} from '@shared/auth/route-access';
+import { canAccessAdmin, canManageRoles, isAdminRole, roleLabel } from '@shared/auth/roles';
+import { rateLimit, resetRateLimitForTests } from '@backend/auth/rate-limit';
 import {
   decideWalletProvisioning,
   isValidEvmAddress,
-} from '@/lib/wallet/provider';
+} from '@backend/wallet/provider';
 import { isGoogleOAuthEnabled, isTurnstileConfigured } from '@/lib/config';
 
 describe('username and profile validation', () => {

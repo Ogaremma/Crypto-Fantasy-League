@@ -3,8 +3,8 @@ import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { MfaChallengeForm } from '@/components/auth/mfa-challenge-form';
 import { isSupabaseConfigured } from '@/lib/config';
-import { sanitizeNextPath } from '@/lib/auth/validation';
-import { getSupabaseServerClient } from '@/lib/supabase/server';
+import { sanitizeNextPath } from '@shared/auth/validation';
+import { getSupabaseServerClient } from '@backend/supabase/server';
 
 export const metadata: Metadata = {
   title: 'Two-factor verification | Crypto Fantasy League',

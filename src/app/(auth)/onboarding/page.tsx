@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { OnboardingForm } from '@/components/auth/onboarding-form';
 import { TourPendingMarker } from '@/components/auth/tour-pending-marker';
-import { getCurrentProfile, getCurrentUser } from '@/lib/auth/guards';
+import { getCurrentProfile, getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 
 export const metadata: Metadata = {

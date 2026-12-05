@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getCurrentUser } from '@/lib/auth/guards';
-import { getWalletProviderState } from '@/lib/wallet/provider';
-import { ensureWalletRecord } from '@/lib/wallet/service';
+import { getCurrentUser } from '@backend/auth/guards';
+import { getWalletProviderState } from '@backend/wallet/provider';
+import { ensureWalletRecord } from '@backend/wallet/service';
 
 export async function GET() {
   const provider = getWalletProviderState();

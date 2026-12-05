@@ -3,7 +3,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { env, isSupabaseConfigured, getTurnstileSecretKey } from '@/lib/config';
-import { getSupabaseServerClient } from '@/lib/supabase/server';
+import { getSupabaseServerClient } from '@backend/supabase/server';
 import {
   displayNameSchema,
   emailSchema,
@@ -11,9 +11,9 @@ import {
   sanitizeNextPath,
   usernameSchema,
   validateSignUpInput,
-} from '@/lib/auth/validation';
-import { rateLimit } from '@/lib/auth/rate-limit';
-import type { AuthState } from '@/lib/auth/action-state';
+} from '@shared/auth/validation';
+import { rateLimit } from '@backend/auth/rate-limit';
+import type { AuthState } from '@shared/auth/action-state';
 
 function getOrigin(): string {
   return env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';

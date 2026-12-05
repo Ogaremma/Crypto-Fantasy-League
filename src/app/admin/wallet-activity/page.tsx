@@ -1,4 +1,4 @@
-import { getAdminWallets } from '@/lib/admin/data';
+import { getAdminWallets } from '@backend/admin/data';
 import {
   AdminEmptyState,
   AdminPageHeader,

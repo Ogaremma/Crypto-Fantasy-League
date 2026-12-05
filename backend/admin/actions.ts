@@ -2,9 +2,9 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireAdminProfile } from '@/lib/auth/guards';
-import { isAdminRole, type AppRole } from '@/lib/auth/roles';
-import { getSupabaseServiceClient } from '@/lib/supabase/server';
+import { requireAdminProfile } from '@backend/auth/guards';
+import { isAdminRole, type AppRole } from '@shared/auth/roles';
+import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database, Json } from '@/types/database';
 
 type AccountStatus = Database['public']['Enums']['account_status'];

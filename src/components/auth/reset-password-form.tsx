@@ -4,8 +4,8 @@ import { useFormState } from 'react-dom';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { resetPasswordAction, } from '@/app/(auth)/actions';
-import type { AuthState } from '@/lib/auth/action-state';
-import { getPasswordStrength } from '@/lib/auth/validation';
+import type { AuthState } from '@shared/auth/action-state';
+import { getPasswordStrength } from '@shared/auth/validation';
 import { PasswordField } from './auth-field';
 import { SubmitButton } from './submit-button';
 

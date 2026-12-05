@@ -1,8 +1,8 @@
 import { redirect } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getSupabaseServerClient } from '@/lib/supabase/server';
+import { getSupabaseServerClient } from '@backend/supabase/server';
 import type { Database } from '@/types/database';
-import { isAdminRole, type AppRole } from '@/lib/auth/roles';
+import { isAdminRole, type AppRole } from '@shared/auth/roles';
 
 export type Profile = Database['public']['Tables']['profiles']['Row'];
 export type WalletAccount = Database['public']['Tables']['wallet_accounts']['Row'];
@@ -149,7 +149,7 @@ export async function getAdminSummary(): Promise<AdminSummary | null> {
 
   try {
     // Lazy import keeps the service client out of the client bundle.
-    const { getSupabaseServiceClient } = await import('@/lib/supabase/server');
+    const { getSupabaseServiceClient } = await import('@backend/supabase/server');
     const supabase = getSupabaseServiceClient();
 
     const [users, admins, walletReady, walletPending] = await Promise.all([

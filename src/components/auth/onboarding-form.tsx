@@ -3,13 +3,13 @@
 import { useFormState } from 'react-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { completeOnboardingAction, } from '@/app/(auth)/actions';
-import type { AuthState } from '@/lib/auth/action-state';
+import type { AuthState } from '@shared/auth/action-state';
 import {
   isValidUsernameFormat,
   isReservedUsername,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
-} from '@/lib/auth/validation';
+} from '@shared/auth/validation';
 import { AuthField } from './auth-field';
 import { SubmitButton } from './submit-button';
 

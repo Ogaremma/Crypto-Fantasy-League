@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getSupabaseServerClient } from '@/lib/supabase/server';
-import { usernameSchema } from '@/lib/auth/validation';
-import { rateLimit } from '@/lib/auth/rate-limit';
+import { getSupabaseServerClient } from '@backend/supabase/server';
+import { usernameSchema } from '@shared/auth/validation';
+import { rateLimit } from '@backend/auth/rate-limit';
 
 export async function GET(request: NextRequest) {
   const username = request.nextUrl.searchParams.get('u') ?? '';

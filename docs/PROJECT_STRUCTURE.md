@@ -2,10 +2,11 @@
 
 ## Summary
 - Single Next.js (App Router) app; **not** a separate frontend/backend server split.
-- **Frontend/UI:** `src/app` (routes/layouts/pages/route handlers) + `src/components`.
-- **Backend (server-only logic):** `backend/` (auth guards/rate-limit, Supabase service client, admin data/actions, wallet provider/service).
+- **Frontend/UI (Next.js-owned):** `src/app` (routes/layouts/pages/route handlers) + `src/components` (client/server UI components).
+- **Frontend browser support module:** `frontend/lib/supabase/client.ts` (authoritative browser Supabase client).
+- **Backend (server-only logic):** `backend/` (auth guards/rate-limit, Supabase server/service-role clients, admin data/actions, wallet provider/service).
 - **Shared (cross-runtime safe):** `shared/` (types, auth validation/roles/route rules/action-state).
-- **Database:** `supabase/migrations` + config.
+- **Database:** `supabase/migrations` + config (SQL source of truth; not auto-applied).
 - **Blockchain:** `contracts/` (Foundry; isolated from Next app runtime).
 - **Docs/tests:** `docs/`, Jest tests in `src/lib/__tests__` (existing convention retained).
 
@@ -37,8 +38,14 @@
 - `shared/auth/roles.ts`, `route-access.ts`, `action-state.ts` - shared auth rules/types.
 
 ## Frontend support
-- `frontend/lib/supabase/client.ts` - browser Supabase client (mapped by alias).
-- `src/lib/supabase.ts` and `src/lib/auth/*`, `src/lib/supabase/*`, `src/lib/admin/*`, `src/lib/wallet/*` remain as compatibility re-export shims to avoid breaking imports.
+- `frontend/lib/supabase/client.ts` - authoritative browser Supabase client (used by client components via `@frontend/lib/supabase/client`).
+- `src/lib/supabase.ts` - small backwards-compatible browser-client barrel re-export only (no server code, no duplicate implementation). No source imports currently use `@/lib/supabase`.
+
+## Duplicate-cleanup status
+- Old compatibility shim files under `src/lib/auth/*`, `src/lib/supabase/{server,client}.ts`, `src/lib/admin/*`, and `src/lib/wallet/*` were removed after imports were migrated to authoritative modules.
+- `formatUSDC` authoritative implementation: `src/lib/utils.ts` (`src/lib/demo-fixtures.ts` re-exports it).
+- `calculatePercentageChange` authoritative implementation: `src/lib/utils.ts` (`src/lib/price-oracle.ts` imports/re-exports it).
+- See `docs/DUPLICATE_CODE_AUDIT.md` and `docs/DEPENDENCY_SECURITY_AUDIT.md`.
 
 ## Database (`supabase/migrations/`)
 - `20241203000000_initial_schema.sql` - core tables/enums/constraints.

@@ -1,8 +1,8 @@
 import Link from 'next/link';
-import { getAdminUsers } from '@/lib/admin/data';
-import { updateUserRoleAction, updateUserStatusAction } from '@/lib/admin/actions';
-import { requireAdminProfile } from '@/lib/auth/guards';
-import { APP_ROLES, roleLabel } from '@/lib/auth/roles';
+import { getAdminUsers } from '@backend/admin/data';
+import { updateUserRoleAction, updateUserStatusAction } from '@backend/admin/actions';
+import { requireAdminProfile } from '@backend/auth/guards';
+import { APP_ROLES, roleLabel } from '@shared/auth/roles';
 import {
   AdminEmptyState,
   AdminNotice,

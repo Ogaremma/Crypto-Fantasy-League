@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { signOutAction } from '@/app/(auth)/actions';
 import { isSupabaseConfigured } from '@/lib/config';
-import { isAdminRole, roleLabel } from '@/lib/auth/roles';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { isAdminRole, roleLabel } from '@shared/auth/roles';
+import { getSupabaseBrowserClient } from '@frontend/lib/supabase/client';
 import { cn } from '@/lib/utils';
 import { useOnboardingTour } from './onboarding-tour';
 

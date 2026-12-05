@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { AccountNav } from '@/components/account-nav';
 import { AdminNav } from '@/components/admin/admin-nav';
 import { ThemeToggleCompact } from '@/components/theme-toggle';
-import { requireAdminProfile } from '@/lib/auth/guards';
-import { roleLabel } from '@/lib/auth/roles';
+import { requireAdminProfile } from '@backend/auth/guards';
+import { roleLabel } from '@shared/auth/roles';
 
 export const metadata: Metadata = {
   title: 'Admin | Crypto Fantasy League',

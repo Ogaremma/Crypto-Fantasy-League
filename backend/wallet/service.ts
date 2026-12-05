@@ -1,6 +1,6 @@
-import { getSupabaseServiceClient } from '@/lib/supabase/server';
+import { getSupabaseServiceClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
-import { WALLET_PROVIDER } from '@/lib/wallet/provider';
+import { WALLET_PROVIDER } from '@backend/wallet/provider';
 
 export type EnsuredWallet = {
   id: string;

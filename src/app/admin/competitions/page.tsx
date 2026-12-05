@@ -1,10 +1,10 @@
-import { getAdminCompetitions } from '@/lib/admin/data';
+import { getAdminCompetitions } from '@backend/admin/data';
 import {
   cancelCompetitionAction,
   createCompetitionAction,
   setCompetitionPausedAction,
   setCompetitionPublishedAction,
-} from '@/lib/admin/actions';
+} from '@backend/admin/actions';
 import {
   AdminEmptyState,
   AdminNotice,

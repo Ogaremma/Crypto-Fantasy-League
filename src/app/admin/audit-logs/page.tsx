@@ -1,4 +1,4 @@
-import { getAdminAuditLogs } from '@/lib/admin/data';
+import { getAdminAuditLogs } from '@backend/admin/data';
 import {
   AdminEmptyState,
   AdminPageHeader,

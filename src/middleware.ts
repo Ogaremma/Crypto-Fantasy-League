@@ -10,7 +10,7 @@ import {
   isAuthPath,
   isProtectedPath,
   matchesPrefix,
-} from '@/lib/auth/route-access';
+} from '@shared/auth/route-access';
 import type { Database } from '@/types/database';
 
 export async function middleware(request: NextRequest) {

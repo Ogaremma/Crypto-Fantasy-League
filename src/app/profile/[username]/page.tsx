@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AccountNav } from '@/components/account-nav';
 import { ThemeToggleCompact } from '@/components/theme-toggle';
-import { getPublicProfile } from '@/lib/auth/guards';
+import { getPublicProfile } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 
 export async function generateMetadata({

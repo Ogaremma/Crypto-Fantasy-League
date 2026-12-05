@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useFormState } from 'react-dom';
 import { verifyMfaAction, } from '@/app/(auth)/actions';
-import type { AuthState } from '@/lib/auth/action-state';
+import type { AuthState } from '@shared/auth/action-state';
 import { AuthField } from './auth-field';
 import { SubmitButton } from './submit-button';
 

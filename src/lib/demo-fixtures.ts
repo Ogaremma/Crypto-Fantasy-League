@@ -199,14 +199,7 @@ export const DEMO_LEADERBOARD: LeaderboardEntry[] = [
   },
 ];
 
-export function formatUSDC(amount: bigint, decimals = 6): string {
-  const divisor = 10n ** BigInt(decimals);
-  const whole = amount / divisor;
-  const fraction = amount % divisor;
-  if (fraction === 0n) return whole.toString();
-  const fractionStr = fraction.toString().padStart(decimals, '0').replace(/0+$/, '');
-  return `${whole}.${fractionStr}`;
-}
+export { formatUSDC } from './utils';
 
 export function formatPercentage(value: number): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;

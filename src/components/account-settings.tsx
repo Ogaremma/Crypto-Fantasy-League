@@ -4,10 +4,10 @@ import Link from 'next/link';
 import { useFormState } from 'react-dom';
 import { useEffect, useState } from 'react';
 import { signOutAction, updateProfileAction, } from '@/app/(auth)/actions';
-import type { AuthState } from '@/lib/auth/action-state';
+import type { AuthState } from '@shared/auth/action-state';
 import { isSupabaseConfigured } from '@/lib/config';
-import { roleLabel } from '@/lib/auth/roles';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { roleLabel } from '@shared/auth/roles';
+import { getSupabaseBrowserClient } from '@frontend/lib/supabase/client';
 import { SubmitButton } from './auth/submit-button';
 import { MfaSettings } from './auth/mfa-settings';
 
