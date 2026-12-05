@@ -1,0 +1,53 @@
+{
+  "name": "crypto-fantasy-league",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "contracts:build": "forge build",
+    "contracts:test": "forge test",
+    "contracts:clean": "forge clean"
+  },
+  "dependencies": {
+    "@marsidev/react-turnstile": "^1.6.4",
+    "@next/swc-wasm-nodejs": "^16.5.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "2.45.4",
+    "@tanstack/react-query": "5.56.2",
+    "clsx": "2.1.1",
+    "next": "14.2.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tailwind-merge": "2.5.2",
+    "viem": "2.21.13",
+    "wagmi": "2.12.12",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "6.5.0",
+    "@testing-library/react": "16.0.0",
+    "@types/jest": "29.5.12",
+    "@types/node": "20.16.5",
+    "@types/react": "18.3.5",
+    "@types/react-dom": "18.3.0",
+    "autoprefixer": "10.4.20",
+    "eslint": "8.57.0",
+    "eslint-config-next": "14.2.3",
+    "jest": "29.7.0",
+    "jest-environment-jsdom": "^30.5.2",
+    "postcss": "8.4.47",
+    "tailwindcss": "3.4.10",
+    "ts-jest": "29.2.5",
+    "ts-node": "^10.9.2",
+    "typescript": "5.4.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

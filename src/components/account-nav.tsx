@@ -1,0 +1,237 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { signOutAction } from '@/app/(auth)/actions';
+import { isSupabaseConfigured } from '@/lib/config';
+import { isAdminRole, roleLabel } from '@/lib/auth/roles';
+import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { cn } from '@/lib/utils';
+import { useOnboardingTour } from './onboarding-tour';
+
+type Account = {
+  email: string;
+  displayName: string;
+  username: string | null;
+  role: string | null;
+};
+
+function initialsFor(account: Account) {
+  const source = account.displayName || account.username || account.email || '?';
+  return source
+    .split(/[\s@._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('');
+}
+
+export function AccountNav({ compact = false }: { compact?: boolean }) {
+  const [account, setAccount] = useState<Account | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { replay: replayTour } = useOnboardingTour();
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      if (!isSupabaseConfigured()) {
+        if (active) setLoading(false);
+        return;
+      }
+
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (!user) {
+          setAccount(null);
+          setLoading(false);
+          return;
+        }
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('display_name, username, role')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        setAccount({
+          email: user.email ?? '',
+          displayName: profile?.display_name ?? '',
+          username: profile?.username ?? null,
+          role: profile?.role ?? 'user',
+        });
+      } catch {
+        if (active) setAccount(null);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    load();
+
+    let subscription: { unsubscribe: () => void } | null = null;
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const { data } = supabase.auth.onAuthStateChange(() => {
+          load();
+        });
+        subscription = data.subscription;
+      } catch {
+        // Ignore auth listener failures in unconfigured environments.
+      }
+    }
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handlePointerDown(event: MouseEvent | TouchEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false);
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  if (loading) {
+    return (
+      <div
+        className={cn(
+          'h-10 animate-pulse rounded-xl bg-[var(--color-bg-tertiary)]',
+          compact ? 'w-10' : 'w-28'
+        )}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (!account) {
+    return (
+      <div className="flex items-center gap-2">
+        <Link href="/login" className="btn-outline hidden sm:inline-flex">
+          Log in
+        </Link>
+        <Link href="/signup" className="btn-primary">
+          <span className="hidden sm:inline">Create account</span>
+          <span className="sm:hidden">Sign up</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const label = account.displayName || account.username || account.email || 'Account';
+  const admin = isAdminRole(account.role);
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] py-1.5 pl-1.5 pr-3 text-left transition-colors hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Open account menu"
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-accent)] text-xs font-bold text-[var(--color-bg-primary)]">
+          {initialsFor(account) || '?'}
+        </span>
+        {!compact ? (
+          <span className="hidden max-w-[9rem] truncate text-sm font-medium sm:block">{label}</span>
+        ) : null}
+        <svg className="h-4 w-4 text-[var(--color-text-tertiary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] shadow-xl"
+        >
+          <div className="border-b border-[var(--color-border)] px-4 py-3">
+            <p className="truncate text-sm font-semibold">{label}</p>
+            {account.username ? (
+              <p className="truncate text-xs text-[var(--color-text-tertiary)]">@{account.username}</p>
+            ) : null}
+            <p className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]">{account.email}</p>
+            <span className="badge-neutral mt-2">{roleLabel(account.role)}</span>
+          </div>
+
+          <div className="p-1.5">
+            <MenuLink href="/dashboard">Dashboard</MenuLink>
+            {account.username ? (
+              <MenuLink href={`/profile/${encodeURIComponent(account.username)}`}>Public profile</MenuLink>
+            ) : null}
+            <MenuLink href="/entries">My entries</MenuLink>
+            <MenuLink href="/settings">Settings</MenuLink>
+            {admin ? <MenuLink href="/admin">Admin</MenuLink> : null}
+            <hr className="my-1.5 border-[var(--color-border)]" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setOpen(false); replayTour(); }}
+              className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text-primary)] flex items-center gap-2"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.364c0-.505.225-1.02.588-1.342C7.994 18.199 7 17.05 7 15.55V11.592c0-.734.523-1.357 1.253-1.485.727-.127 1.507-.194 2.288-.043z" />
+              </svg>
+              <span>Replay Guide</span>
+            </button>
+          </div>
+
+          <form action={signOutAction} className="border-t border-[var(--color-border)] p-1.5">
+            <button
+              type="submit"
+              role="menuitem"
+              className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+            >
+              Sign out
+            </button>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MenuLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      role="menuitem"
+      onClick={() => undefined}
+      className="block rounded-lg px-3 py-2 text-sm font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text-primary)]"
+    >
+      {children}
+    </Link>
+  );
+}
