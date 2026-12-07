@@ -30,12 +30,13 @@ function buildQuery({
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: { page?: string; search?: string; message?: string; tone?: string };
+  searchParams: Promise<{ page?: string; search?: string; message?: string; tone?: string }>;
 }) {
   const { profile: actor } = await requireAdminProfile();
-  const requestedPage = Number(searchParams.page ?? '1');
+  const sp = await searchParams;
+  const requestedPage = Number(sp.page ?? '1');
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-  const search = (searchParams.search ?? '').slice(0, 40);
+  const search = (sp.search ?? '').slice(0, 40);
   const { users, total, pageSize, error } = await getAdminUsers({ page, search });
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const isSuperAdmin = actor.role === 'super_admin';
@@ -47,7 +48,7 @@ export default async function AdminUsersPage({
         description="Review account state and manage roles. Email addresses remain private and are not displayed. Every privileged change is written to the audit log."
       />
 
-      <AdminNotice message={searchParams.message} tone={searchParams.tone} />
+      <AdminNotice message={sp.message} tone={sp.tone} />
 
       {error ? <AdminServiceNotice error={error} /> : null}
 

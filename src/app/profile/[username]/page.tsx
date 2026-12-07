@@ -9,10 +9,11 @@ import { isSupabaseConfigured } from '@/lib/config';
 export async function generateMetadata({
   params,
 }: {
-  params: { username: string };
+  params: Promise<{ username: string }>;
 }): Promise<Metadata> {
+  const { username } = await params;
   return {
-    title: `${decodeURIComponent(params.username)} | Crypto Fantasy League`,
+    title: `${decodeURIComponent(username)} | Crypto Fantasy League`,
     description: 'Public Crypto Fantasy League competitor profile.',
   };
 }
@@ -20,7 +21,7 @@ export async function generateMetadata({
 export default async function PublicProfilePage({
   params,
 }: {
-  params: { username: string };
+  params: Promise<{ username: string }>;
 }) {
   if (!isSupabaseConfigured()) {
     return (
@@ -33,7 +34,8 @@ export default async function PublicProfilePage({
     );
   }
 
-  const username = decodeURIComponent(params.username);
+  const { username: raw } = await params;
+  const username = decodeURIComponent(raw);
   const profile = await getPublicProfile(username);
 
   if (!profile) notFound();

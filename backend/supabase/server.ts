@@ -9,7 +9,7 @@ import {
 } from '@/lib/config';
 import type { Database } from '@/types/database';
 
-type CookieStore = ReturnType<typeof cookies>;
+type CookieStore = Awaited<ReturnType<typeof cookies>>;
 type CookieSetOptions = Parameters<CookieStore['set']>[2];
 type CookieToSet = { name: string; value: string; options: CookieSetOptions };
 
@@ -20,7 +20,7 @@ export async function getSupabaseServerClient() {
     );
   }
 
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
 
   return createServerClient<Database>(
     getSupabaseUrl() as string,

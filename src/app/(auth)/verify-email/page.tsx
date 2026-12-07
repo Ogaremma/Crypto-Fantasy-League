@@ -7,11 +7,12 @@ export const metadata: Metadata = {
   description: 'Confirm your email address to finish creating your account.',
 };
 
-export default function VerifyEmailPage({
+export default async function VerifyEmailPage({
   searchParams,
 }: {
-  searchParams: { email?: string };
+  searchParams: Promise<{ email?: string }>;
 }) {
+  const sp = await searchParams;
   return (
     <AuthShell
       title="Check your inbox"
@@ -21,7 +22,7 @@ export default function VerifyEmailPage({
         The link expires after a short period. Check your spam folder if you do not see it within a
         few minutes.
       </div>
-      <VerifyEmailForm email={searchParams.email} />
+      <VerifyEmailForm email={sp.email} />
     </AuthShell>
   );
 }

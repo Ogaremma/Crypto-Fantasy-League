@@ -6,8 +6,9 @@ import CompetitionDetailClient from './CompetitionDetailClient';
 
 export const dynamic = 'force-dynamic';
 
-export default async function CompetitionDetailPage({ params }: { params: { id: string } }) {
-  const competition = DEMO_COMPETITIONS.find(c => c.id === params.id);
+export default async function CompetitionDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const competition = DEMO_COMPETITIONS.find(c => c.id === id);
   if (!competition) notFound();
   const squad = isSupabaseConfigured() ? await loadDraftSquadForCurrentUser() : null;
   const hasReadySquad = !!squad?.draftSquad && squad.draftSquad.coins.length === 5 && !!squad.draftSquad.captainCoinId;

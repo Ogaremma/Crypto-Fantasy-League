@@ -14,9 +14,10 @@ export const metadata: Metadata = {
 export default async function MfaChallengePage({
   searchParams,
 }: {
-  searchParams: { next?: string };
+  searchParams: Promise<{ next?: string }>;
 }) {
-  const nextPath = sanitizeNextPath(searchParams.next);
+  const sp = await searchParams;
+  const nextPath = sanitizeNextPath(sp.next);
 
   if (!isSupabaseConfigured()) {
     redirect('/login?error=supabase_not_configured');

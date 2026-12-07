@@ -24,14 +24,15 @@ const ERRORS: Record<string, string> = {
   account_unavailable: 'This account is not available.',
 };
 
-export default function LoginPage({
+export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: { next?: string; message?: string; error?: string };
+  searchParams: Promise<{ next?: string; message?: string; error?: string }>;
 }) {
-  const nextPath = sanitizeNextPath(searchParams.next);
-  const notice = searchParams.message ? NOTICES[searchParams.message] : undefined;
-  const error = searchParams.error ? ERRORS[searchParams.error] : undefined;
+  const sp = await searchParams;
+  const nextPath = sanitizeNextPath(sp.next);
+  const notice = sp.message ? NOTICES[sp.message] : undefined;
+  const error = sp.error ? ERRORS[sp.error] : undefined;
   const message = error ?? notice;
 
   return (

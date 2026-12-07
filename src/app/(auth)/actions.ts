@@ -19,8 +19,8 @@ function getOrigin(): string {
   return env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
 }
 
-function getClientIp(): string {
-  const headerList = headers();
+async function getClientIp(): Promise<string> {
+  const headerList = await headers();
   return (
     headerList.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     headerList.get('x-real-ip') ||
@@ -87,7 +87,7 @@ export async function signUpAction(
     };
   }
 
-  const limiter = rateLimit(`signup:${getClientIp()}`, 5, 10 * 60_000);
+  const limiter = rateLimit(`signup:${await getClientIp()}`, 5, 10 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many signup attempts. Please try again later.' };
   }
@@ -162,7 +162,7 @@ export async function signInAction(
     };
   }
 
-  const limiter = rateLimit(`login:${getClientIp()}`, 10, 5 * 60_000);
+  const limiter = rateLimit(`login:${await getClientIp()}`, 10, 5 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many sign-in attempts. Please try again later.' };
   }
@@ -229,7 +229,7 @@ export async function verifyMfaAction(
     return { status: 'error', message: 'Supabase is not configured.' };
   }
 
-  const limiter = rateLimit(`mfa:${getClientIp()}`, 8, 5 * 60_000);
+  const limiter = rateLimit(`mfa:${await getClientIp()}`, 8, 5 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many attempts. Please wait a moment and try again.' };
   }
@@ -310,7 +310,7 @@ export async function requestPasswordResetAction(
     return { status: 'error', message: 'Supabase is not configured.' };
   }
 
-  const limiter = rateLimit(`forgot:${getClientIp()}`, 5, 10 * 60_000);
+  const limiter = rateLimit(`forgot:${await getClientIp()}`, 5, 10 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many requests. Please try again later.' };
   }
@@ -356,7 +356,7 @@ export async function resetPasswordAction(
     return { status: 'error', message: 'Supabase is not configured.' };
   }
 
-  const limiter = rateLimit(`reset:${getClientIp()}`, 5, 10 * 60_000);
+  const limiter = rateLimit(`reset:${await getClientIp()}`, 5, 10 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many requests. Please try again later.' };
   }
@@ -409,7 +409,7 @@ export async function resendVerificationAction(
     return { status: 'error', message: 'Supabase is not configured.' };
   }
 
-  const limiter = rateLimit(`resend:${getClientIp()}`, 3, 10 * 60_000);
+  const limiter = rateLimit(`resend:${await getClientIp()}`, 3, 10 * 60_000);
   if (!limiter.allowed) {
     return { status: 'error', message: 'Too many requests. Please try again later.' };
   }

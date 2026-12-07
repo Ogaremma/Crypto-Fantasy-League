@@ -31,8 +31,9 @@ function localInputValue(date: Date): string {
 export default async function AdminCompetitionsPage({
   searchParams,
 }: {
-  searchParams: { message?: string; tone?: string };
+  searchParams: Promise<{ message?: string; tone?: string }>;
 }) {
+  const sp = await searchParams;
   const { competitions, error } = await getAdminCompetitions();
   const now = new Date();
   const registrationOpens = localInputValue(new Date(now.getTime() + 60 * 60_000));
@@ -47,7 +48,7 @@ export default async function AdminCompetitionsPage({
         description="Create draft competitions, control publication, pause operations and cancel safely. Entry payments, prize funding and settlement remain disabled in this build."
       />
 
-      <AdminNotice message={searchParams.message} tone={searchParams.tone} />
+      <AdminNotice message={sp.message} tone={sp.tone} />
 
       {error ? <AdminServiceNotice error={error} /> : null}
 
