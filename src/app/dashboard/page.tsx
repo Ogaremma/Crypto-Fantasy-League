@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
 import { loadDraftSquadForCurrentUser } from '@backend/squad/data';
+import { loadPointsWalletForCurrentUser } from '@backend/wallet/data';
 import { DEMO_COMPETITIONS, DEMO_USER, formatUSDC as demoFormatUSDC } from '@/lib/demo-fixtures';
 import { ThemeToggleCompact } from '@/components/theme-toggle';
 import { AccountNav } from '@/components/account-nav';
@@ -35,9 +36,9 @@ export default async function DashboardPage() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login?next=/dashboard');
 
-  const result = await loadDraftSquadForCurrentUser();
+  const [result, pointsWallet] = await Promise.all([loadDraftSquadForCurrentUser(), loadPointsWalletForCurrentUser()]);
   const draft = result.draftSquad;
-  const squadComplete = !!draft && draft.coins.length === 5 && !!draft.captainCoinId;
+  const squadComplete = !!draft && draft.coins.length > 0 && !!draft.captainCoinId;
   const squadFP = draft?.totalFP ?? 0;
   const remainingFP = 700 - squadFP;
   const openComps = DEMO_COMPETITIONS.filter(c => c.status === 'registration_open');
@@ -72,6 +73,7 @@ export default async function DashboardPage() {
               <p className="text-[var(--color-text-secondary)] text-sm">{user.email}</p>
               {result.mode === 'test' && <p className="mt-2 text-xs text-[var(--color-warning)]">Development test catalogue is active (dev-only FP values).</p>}
               {result.error && <p className="mt-2 text-xs text-[var(--color-negative)]">{result.error}</p>}
+              {pointsWallet.error && <p className="mt-2 text-xs text-[var(--color-warning)]">Points wallet: {pointsWallet.error}</p>}
             </div>
             <div className="flex items-center gap-3">
               <Link href="/build-squad" id="tour-build-squad" className="btn-primary">Build Squad</Link>
@@ -94,16 +96,23 @@ export default async function DashboardPage() {
 
             {draft ? (
               <div className="card-glass p-6">
-                <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
-                  {['L1','L2','DeFi','Gaming','RWA'].map((category) => {
-                    const pick = draft.coins.find(c => c.category === category);
-                    const coin = pick ? result.coins.find(c => c.id === pick.coinId) : null;
+                <div className="mb-4 flex flex-wrap gap-2 text-sm text-[var(--color-text-secondary)]">
+                  <span><span className="text-[var(--color-text-primary)] font-medium">{draft.coins.length}</span> coins selected</span>
+                  <span>•</span>
+                  <span>Captain: <span className="text-[var(--color-text-primary)] font-medium">{result.coins.find(c=>c.id===draft.captainCoinId)?.symbol ?? 'Set'}</span></span>
+                </div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+                  {draft.coins.map((pick) => {
+                    const coin = result.coins.find(c => c.id === pick.coinId);
                     return (
-                      <div key={category} className="p-4 rounded-xl text-center bg-[var(--color-bg-secondary)]">
-                        <div className="text-xs font-medium text-[var(--color-text-tertiary)] uppercase tracking-wide mb-1">{category}</div>
+                      <div key={pick.coinId} className="p-4 rounded-xl bg-[var(--color-bg-secondary)]">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="text-xs font-medium text-[var(--color-text-tertiary)] uppercase tracking-wide">{pick.category}</div>
+                          {pick.isCaptain && <div className="text-xs text-[var(--color-warning)]">Captain 2x</div>}
+                        </div>
                         <div className="font-semibold text-[var(--color-text-primary)]">{coin?.symbol ?? 'Unknown'}</div>
-                        <div className="text-sm font-mono text-[var(--color-text-secondary)]">{pick?.fpPriceSnapshot ?? '-'} FP</div>
-                        {pick?.isCaptain && <div className="text-xs text-[var(--color-warning)] mt-1">Captain</div>}
+                        <div className="text-xs text-[var(--color-text-tertiary)]">{coin?.name ?? pick.coinId}</div>
+                        <div className="text-sm font-mono text-[var(--color-text-secondary)] mt-1">{pick.fpPriceSnapshot} FP</div>
                       </div>
                     );
                   })}
@@ -123,7 +132,7 @@ export default async function DashboardPage() {
             ) : (
               <div className="card-glass p-8 text-center">
                 <h3 className="text-lg font-semibold text-[var(--color-text-primary)] mb-2">No saved draft squad</h3>
-                <p className="text-[var(--color-text-secondary)] mb-6">Build your squad and save it to your account. It will reload after logout/login.</p>
+                <p className="text-[var(--color-text-secondary)] mb-6">Pick your crypto characters within the 700 FP squad budget, choose a captain, and save. Your draft reloads after logout/login.</p>
                 <Link href="/build-squad" className="btn-primary">Build Your Squad</Link>
               </div>
             )}
@@ -131,7 +140,10 @@ export default async function DashboardPage() {
 
           <div className="card-glass p-6 mb-8">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">Fantasy Budget</h2>
+              <div>
+                <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">Squad Budget (FP)</h2>
+                <p className="text-xs text-[var(--color-text-muted)] mt-1">FP is your squad-building budget. It is not the same as Performance Points earned from competitions.</p>
+              </div>
               <span className={cn('badge font-mono', remainingFP >= 0 ? 'badge-success' : 'badge-destructive')}>{remainingFP >= 0 ? '+' : ''}{remainingFP} FP remaining</span>
             </div>
             <div className="h-3 rounded-full bg-[var(--color-bg-tertiary)] overflow-hidden mb-2">

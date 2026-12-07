@@ -15,10 +15,8 @@ major_version = 15
 port = 54323
 api_url = "http://localhost:54321"
 
-[inbucket]
-port = 54324
-smtp_port = 54325
-pop3_port = 54326
+# Local email testing (Inbucket) is enabled by default in local Supabase.
+# smtp_port/pop3_port keys removed for CLI schema compatibility.
 
 [auth]
 site_url = "http://localhost:3000"
@@ -26,21 +24,12 @@ additional_redirect_urls = ["http://localhost:3000/**"]
 jwt_expiry = 3600
 enable_signup = true
 enable_anonymous_sign_ins = false
-enable_email_confirmations = false
-enable_phone_confirmations = false
-enable_phone_signup = false
-max_frequency = "1s"
-
-[auth.external]
-# Add external providers here when needed
 
 [auth.email]
 enable_signup = true
 double_confirm_changes = true
 enable_confirmations = false
+max_frequency = "1s"
 
-[functions]
-# Add function config here when needed
-
-[storage]
-# Add storage config here when needed
+[analytics]
+enabled = false

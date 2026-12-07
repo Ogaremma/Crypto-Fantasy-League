@@ -1,0 +1,14 @@
+name = "crypto-fantasy-market-data"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+
+[triggers]
+# UTC schedule; adjust as needed. Keep idempotent.
+crons = ["*/15 * * * *"]
+
+[vars]
+# Base URL of deployed Next.js app (no trailing slash required)
+APP_BASE_URL = "http://localhost:3000"
+
+# Secrets (set via wrangler secret put, never commit):
+# - MARKET_AUTOMATION_SECRET (must match app server env)

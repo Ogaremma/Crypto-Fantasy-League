@@ -77,8 +77,8 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
     .select('id,symbol,name,category,coingecko_id,fp_price,icon_url,is_active,is_test')
     .eq('is_active', true)
     .not('fp_price', 'is', null)
-    .order('category')
-    .order('fp_price', { ascending: false });
+    .order('fp_price', { ascending: false })
+    .order('symbol');
 
   if (coinError) {
     return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, error: `Failed to load coin catalogue: ${coinError.message}` };
@@ -93,6 +93,8 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
     .eq('user_id', user.id)
     .is('competition_id', null)
     .eq('is_snapshot', false)
+    .order('updated_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (squadError) {

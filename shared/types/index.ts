@@ -10,12 +10,15 @@ export interface Coin {
   iconUrl?: string;
   isActive: boolean;
   isTest?: boolean;
+  network?: string;
+  contractAddress?: string;
 }
 
 export interface Squad {
   id: string;
   userId: string;
   competitionId?: string;
+  name?: string | null;
   coins: SquadCoin[];
   captainCoinId: string;
   totalFP: number;
@@ -27,6 +30,7 @@ export interface SquadCoin {
   coinId: string;
   category: CoinCategory;
   isCaptain: boolean;
+  fpPriceSnapshot?: number;
 }
 
 export type CompetitionFrequency = 'daily' | 'weekly';
@@ -73,11 +77,54 @@ export type EntryStatus = 'pending' | 'confirmed' | 'failed' | 'refunded';
 export interface PriceSnapshot {
   id: string;
   coinId: string;
-  priceUsd: number;
-  timestamp: Date;
-  source: 'coingecko' | 'manual';
   competitionId?: string;
   snapshotType: 'opening' | 'closing';
+  priceUsd: number;
+  capturedAt: Date;
+  source: string;
+  sourceRef?: string;
+  isValid: boolean;
+}
+
+export interface CompetitionScore {
+  id: string;
+  competitionId: string;
+  userId: string;
+  squadId: string;
+  totalScore: number;
+  rank?: number | null;
+  scoringVersion: string;
+  scoredAt: Date;
+}
+
+export interface CompetitionScoreBreakdown {
+  coinId: string;
+  symbol?: string;
+  isCaptain: boolean;
+  startPriceUsd: number;
+  endPriceUsd: number;
+  pctChange: number;
+  basePoints: number;
+  multiplier: number;
+  points: number;
+}
+
+export interface PointsWallet {
+  userId: string;
+  balance: number;
+  updatedAt: Date;
+}
+
+export interface PointsLedgerEntry {
+  id: string;
+  userId: string;
+  competitionId?: string | null;
+  delta: number;
+  balanceAfter: number;
+  reason: 'competition_score' | 'competition_adjustment' | 'admin_adjustment' | 'reversal';
+  idempotencyKey: string;
+  metadata?: Record<string, unknown>;
+  createdAt: Date;
 }
 
 export interface UserProfile {
@@ -112,7 +159,8 @@ export interface PayoutTier {
 export const CATEGORIES: CoinCategory[] = ['L1', 'L2', 'DeFi', 'Gaming', 'RWA'];
 
 export const SQUAD_BUDGET_FP = 700;
-export const SQUAD_SIZE = 5;
+export const SQUAD_MIN_SIZE = 1;
+export const SQUAD_MAX_SIZE = 20;
 export const CAPTAIN_MULTIPLIER = 2;
 export const PLATFORM_FEE_BPS = 500;
 export const PRIZE_POOL_BPS = 9500;

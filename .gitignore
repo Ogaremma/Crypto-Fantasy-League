@@ -53,3 +53,9 @@ contracts/out
 contracts/.forge
 contracts/lib/
 
+
+# Playwright / local E2E artifacts
+/playwright-report/
+/test-results/
+/e2e/test-credentials.json
+/e2e/_*.js

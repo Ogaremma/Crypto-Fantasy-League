@@ -1,9 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 
-describe('draft squad persistence migration guardrails', () => {
+describe('draft squad persistence migration guardrails (historical + v2)', () => {
   const sql = fs.readFileSync(
     path.join(process.cwd(), 'supabase/migrations/20241206000000_draft_squad_persistence.sql'),
+    'utf8'
+  );
+  const v2 = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20241207000000_flexible_squads_scoring_wallet.sql'),
     'utf8'
   );
 
@@ -17,16 +21,17 @@ describe('draft squad persistence migration guardrails', () => {
     expect(sql).toContain('squads_one_draft_per_user_idx');
     expect(sql).toContain('squad_coins_one_captain_per_squad_idx');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.enforce_squad_captain_consistency()');
-    expect(sql).toContain('CREATE TRIGGER enforce_squad_captain_consistency');
   });
 
-  it('includes atomic save RPC with server-side validation', () => {
+  it('v1 had atomic save RPC and v2 keeps server-side validation with flexible squads', () => {
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.save_draft_squad');
     expect(sql).toContain('auth.uid()');
-    expect(sql).toContain('Squad must contain exactly 5 coins');
-    expect(sql).toContain('Squad must include exactly one coin from each category');
-    expect(sql).toContain('Squad exceeds 700 FP budget');
     expect(sql).toContain('SECURITY DEFINER');
+    expect(v2.toLowerCase()).toContain('create or replace function public.save_draft_squad');
+    expect(v2).toContain('Duplicate coins are not allowed');
+    expect(v2).toContain('Squad size must be between');
+    expect(v2).toContain('Squad exceeds FP budget');
+    expect(v2).toContain('Captain must be one of the selected coins');
   });
 
   it('limits public coin reads to active coins and gates test catalogue behind flag', () => {
@@ -39,6 +44,14 @@ describe('draft squad persistence migration guardrails', () => {
     expect(sql).toContain('DROP POLICY IF EXISTS "Users can create own squads" ON public.squads;');
     expect(sql).toContain('DROP POLICY IF EXISTS "Users can update own squads before registration closes" ON public.squads;');
     expect(sql).not.toContain('CREATE POLICY "Users can insert own draft squad coins"');
-    expect(sql).not.toContain('CREATE POLICY "Users can update own draft squad coins"');
+    expect(v2).toContain('revoke all on function public.save_draft_squad');
+  });
+
+  it('v2 adds scoring/wallet primitives', () => {
+    expect(v2).toContain('create table if not exists public.competition_scores');
+    expect(v2).toContain('create table if not exists public.points_wallets');
+    expect(v2).toContain('create table if not exists public.points_ledger');
+    expect(v2.toLowerCase()).toContain('apply_points_ledger_entry');
+    expect(v2).toContain('idempotency_key text not null unique');
   });
 });

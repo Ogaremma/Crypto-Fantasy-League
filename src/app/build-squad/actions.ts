@@ -9,7 +9,7 @@ const SaveDraftSquadSchema = z.object({
   squadId: z.string().uuid().optional().nullable(),
   name: z.string().trim().max(60).optional().nullable(),
   captainCoinId: z.string().uuid(),
-  coinIds: z.array(z.string().uuid()).length(5),
+  coinIds: z.array(z.string().uuid()).min(1).max(20),
 });
 
 export type SaveDraftSquadState = {
@@ -17,6 +17,7 @@ export type SaveDraftSquadState = {
   message: string;
   squadId?: string;
   totalFP?: number;
+  coinCount?: number;
   savedAt?: string;
 };
 
@@ -42,8 +43,8 @@ export async function saveDraftSquadAction(
 
   const { squadId, name, captainCoinId, coinIds } = parsed.data;
   const unique = new Set(coinIds);
-  if (unique.size !== 5) {
-    return { ok: false, message: 'Squad must contain 5 distinct coins.' };
+  if (unique.size !== coinIds.length) {
+    return { ok: false, message: 'Duplicate coins are not allowed.' };
   }
   if (!coinIds.includes(captainCoinId)) {
     return { ok: false, message: 'Captain must be one of the selected coins.' };
@@ -64,7 +65,6 @@ export async function saveDraftSquadAction(
     });
 
     if (error) {
-      // Return safe DB validation/auth errors; do not leak internals.
       return { ok: false, message: error.message || 'Failed to save squad.' };
     }
 
@@ -82,6 +82,7 @@ export async function saveDraftSquadAction(
       message: 'Squad saved to your account.',
       squadId: row.squad_id,
       totalFP: row.total_fp,
+      coinCount: row.coin_count ?? coinIds.length,
       savedAt: row.saved_at,
     };
   } catch (err) {
