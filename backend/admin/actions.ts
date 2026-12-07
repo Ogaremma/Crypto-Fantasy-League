@@ -105,6 +105,7 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
   const service = serviceClientOrRedirect('/admin/competitions');
 
   const name = stringField(formData, 'name');
+  const description = stringField(formData, 'description') || null;
   const frequency = stringField(formData, 'frequency');
   const entryFeeRaw = stringField(formData, 'entryFee');
   const maxParticipantsRaw = stringField(formData, 'maxParticipants');
@@ -156,6 +157,7 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
     .from('competitions')
     .insert({
       name,
+      description,
       frequency,
       status: 'upcoming',
       entry_fee: entryFee,
@@ -319,6 +321,97 @@ export async function setCompetitionPausedAction(formData: FormData): Promise<vo
         : 'Status updated, but the audit log entry could not be written.'
     )
   );
+}
+
+export async function updateCompetitionAction(formData: FormData): Promise<void> {
+  const { profile } = await requireAdminProfile();
+  const service = serviceClientOrRedirect('/admin/competitions');
+
+  const competitionId = stringField(formData, 'competitionId');
+  const name = stringField(formData, 'name');
+  const description = stringField(formData, 'description') || null;
+  const frequency = stringField(formData, 'frequency');
+  const entryFeeRaw = stringField(formData, 'entryFee');
+  const maxParticipantsRaw = stringField(formData, 'maxParticipants');
+  const registrationOpensAt = parseRequiredDate(stringField(formData, 'registrationOpensAt'));
+  const registrationClosesAt = parseRequiredDate(stringField(formData, 'registrationClosesAt'));
+  const competitionStartsAt = parseRequiredDate(stringField(formData, 'competitionStartsAt'));
+  const competitionEndsAt = parseRequiredDate(stringField(formData, 'competitionEndsAt'));
+
+  if (!isUuid(competitionId)) redirect(competitionsPath('Invalid competition reference.', 'error'));
+  if (name.length < 3 || name.length > 80) redirect(competitionsPath('Competition name must be between 3 and 80 characters.', 'error'));
+  if (frequency !== 'daily' && frequency !== 'weekly') redirect(competitionsPath('Select a valid competition frequency.', 'error'));
+  const entryFee = parseUsdcAmount(entryFeeRaw);
+  if (!entryFee) redirect(competitionsPath('Entry fee must be a positive USDC amount with up to 6 decimals.', 'error'));
+  const maxParticipants = Number(maxParticipantsRaw);
+  if (!Number.isInteger(maxParticipants) || maxParticipants < 2 || maxParticipants > 100_000) redirect(competitionsPath('Maximum participants must be between 2 and 100,000.', 'error'));
+  if (!registrationOpensAt || !registrationClosesAt || !competitionStartsAt || !competitionEndsAt) redirect(competitionsPath('Enter valid registration and competition dates.', 'error'));
+  if (registrationOpensAt >= registrationClosesAt) redirect(competitionsPath('Registration must open before it closes.', 'error'));
+  if (registrationClosesAt > competitionStartsAt) redirect(competitionsPath('Registration must close on or before the competition starts.', 'error'));
+  if (competitionStartsAt >= competitionEndsAt) redirect(competitionsPath('The competition must end after it starts.', 'error'));
+
+  const { data: competition, error: loadError } = await service.from('competitions').select('id,status,is_published').eq('id', competitionId).maybeSingle();
+  if (loadError || !competition) redirect(competitionsPath('Competition not found.', 'error'));
+  if (competition.status !== 'upcoming') redirect(competitionsPath('Only upcoming competitions can be edited before activation.', 'error'));
+  if (competition.is_published) redirect(competitionsPath('Unpublish the competition before editing pre-activation details.', 'error'));
+
+  const { error } = await service.from('competitions').update({
+    name,
+    description,
+    frequency,
+    entry_fee: entryFee,
+    max_participants: maxParticipants,
+    registration_opens_at: registrationOpensAt.toISOString(),
+    registration_closes_at: registrationClosesAt.toISOString(),
+    competition_starts_at: competitionStartsAt.toISOString(),
+    competition_ends_at: competitionEndsAt.toISOString(),
+  }).eq('id', competitionId).eq('status', 'upcoming').eq('is_published', false);
+
+  if (error) redirect(competitionsPath('Unable to update competition details.', 'error'));
+
+  const audited = await writeAudit(profile.id, profile.role, 'competition.update', 'competition', competitionId, { name, frequency, entry_fee: entryFee, max_participants: maxParticipants });
+  refreshAdminPaths('/admin/competitions');
+  redirect(competitionsPath(audited ? 'Competition details updated.' : 'Competition updated, but the audit log entry could not be written.'));
+}
+
+export async function transitionCompetitionStatusAction(formData: FormData): Promise<void> {
+  const { profile } = await requireAdminProfile();
+  const service = serviceClientOrRedirect('/admin/competitions');
+  const competitionId = stringField(formData, 'competitionId');
+  const nextStatus = stringField(formData, 'status') as CompetitionStatus;
+  const allowed: CompetitionStatus[] = ['upcoming','registration_open','registration_closed','in_progress','completed','settled','cancelled','paused'];
+  if (!isUuid(competitionId) || !allowed.includes(nextStatus)) redirect(competitionsPath('Invalid status transition request.', 'error'));
+
+  const { data: competition, error: loadError } = await service.from('competitions').select('id,status,paused_from_status,is_published').eq('id', competitionId).maybeSingle();
+  if (loadError || !competition) redirect(competitionsPath('Competition not found.', 'error'));
+
+  const update: Partial<Database['public']['Tables']['competitions']['Update']> = { status: nextStatus };
+  if (nextStatus === 'paused') {
+    if (competition.status === 'paused') redirect(competitionsPath('Competition is already paused.', 'error'));
+    update.paused_from_status = competition.status;
+    update.is_published = false;
+    update.published_at = null;
+  } else if (competition.status === 'paused' && nextStatus !== 'cancelled') {
+    update.paused_from_status = null;
+  }
+  if (nextStatus === 'cancelled') {
+    update.is_published = false;
+    update.published_at = null;
+    update.paused_from_status = null;
+  }
+  // do not auto-publish; publish remains explicit
+
+  const { error } = await service.from('competitions').update(update).eq('id', competitionId).eq('status', competition.status);
+  if (error) {
+    const msg = (error.message || '').includes('Invalid competition status transition')
+      ? 'Invalid competition status transition for the current state.'
+      : 'Unable to update competition status.';
+    redirect(competitionsPath(msg, 'error'));
+  }
+
+  const audited = await writeAudit(profile.id, profile.role, 'competition.status_transition', 'competition', competitionId, { previous: competition.status, next: nextStatus });
+  refreshAdminPaths('/admin/competitions');
+  redirect(competitionsPath(audited ? `Competition status updated to ${nextStatus.replaceAll('_', ' ')}.` : 'Status updated, but the audit log entry could not be written.'));
 }
 
 export async function cancelCompetitionAction(formData: FormData): Promise<void> {

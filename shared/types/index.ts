@@ -38,6 +38,7 @@ export type CompetitionFrequency = 'daily' | 'weekly';
 export interface Competition {
   id: string;
   name: string;
+  description?: string | null;
   frequency: CompetitionFrequency;
   entryFee: bigint;
   maxParticipants: number;
@@ -49,6 +50,8 @@ export interface Competition {
   status: CompetitionStatus;
   prizePool: bigint;
   platformFee: bigint;
+  isPublished?: boolean;
+  publishedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,7 +63,8 @@ export type CompetitionStatus =
   | 'in_progress'
   | 'completed'
   | 'settled'
-  | 'cancelled';
+  | 'cancelled'
+  | 'paused';
 
 export interface Entry {
   id: string;

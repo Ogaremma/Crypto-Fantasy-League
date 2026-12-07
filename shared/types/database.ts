@@ -61,6 +61,7 @@ export interface Database {
         Row: {
           id: string;
           name: string;
+          description: string | null;
           frequency: 'daily' | 'weekly';
           status: 'upcoming' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'settled' | 'cancelled' | 'paused';
           entry_fee: string;
@@ -84,6 +85,7 @@ export interface Database {
         Insert: {
           id?: string;
           name: string;
+          description?: string | null;
           frequency: 'daily' | 'weekly';
           status?: 'upcoming' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'settled' | 'cancelled' | 'paused';
           entry_fee: string;
@@ -107,6 +109,7 @@ export interface Database {
         Update: {
           id?: string;
           name?: string;
+          description?: string | null;
           frequency?: 'daily' | 'weekly';
           status?: 'upcoming' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'settled' | 'cancelled' | 'paused';
           entry_fee?: string;

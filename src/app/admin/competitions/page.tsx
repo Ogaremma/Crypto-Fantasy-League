@@ -4,6 +4,8 @@ import {
   createCompetitionAction,
   setCompetitionPausedAction,
   setCompetitionPublishedAction,
+  transitionCompetitionStatusAction,
+  updateCompetitionAction,
 } from '@backend/admin/actions';
 import {
   AdminEmptyState,
@@ -27,6 +29,11 @@ function localInputValue(date: Date): string {
   const offset = date.getTimezoneOffset() * 60_000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
+function isoToLocalInput(iso: string): string {
+  return localInputValue(new Date(iso));
+}
+
+const STATUS_OPTIONS = ['upcoming', 'registration_open', 'registration_closed', 'in_progress', 'completed', 'settled', 'cancelled', 'paused'] as const;
 
 export default async function AdminCompetitionsPage({
   searchParams,
@@ -45,223 +52,141 @@ export default async function AdminCompetitionsPage({
     <div className="space-y-8">
       <AdminPageHeader
         title="Competitions"
-        description="Create draft competitions, control publication, pause operations and cancel safely. Entry payments, prize funding and settlement remain disabled in this build."
+        description="Create draft competitions, control publication, pause/cancel, and run validated status transitions. Entry payments, prize funding and settlement remain disabled."
       />
 
       <AdminNotice message={sp.message} tone={sp.tone} />
-
       {error ? <AdminServiceNotice error={error} /> : null}
 
       <details className="card overflow-hidden">
         <summary className="cursor-pointer list-none px-6 py-5 font-semibold marker:hidden">
           Create competition
-          <span className="ml-2 text-sm font-normal text-[var(--color-text-tertiary)]">
-            Draft only — nothing is published automatically.
-          </span>
+          <span className="ml-2 text-sm font-normal text-[var(--color-text-tertiary)]">Draft only — nothing is published automatically.</span>
         </summary>
-        <form
-          action={createCompetitionAction}
-          className="grid gap-5 border-t border-[var(--color-border)] p-6 lg:grid-cols-2"
-        >
+        <form action={createCompetitionAction} className="grid gap-5 border-t border-[var(--color-border)] p-6 lg:grid-cols-2">
           <div className="lg:col-span-2">
-            <label htmlFor="competition-name" className="label">
-              Competition name
-            </label>
-            <input
-              id="competition-name"
-              name="name"
-              required
-              minLength={3}
-              maxLength={80}
-              placeholder="Weekend Momentum Cup"
-              className="input"
-            />
+            <label htmlFor="competition-name" className="label">Competition name</label>
+            <input id="competition-name" name="name" required minLength={3} maxLength={80} placeholder="Weekend Momentum Cup" className="input" />
           </div>
-
+          <div className="lg:col-span-2">
+            <label htmlFor="competition-description" className="label">Description (optional)</label>
+            <textarea id="competition-description" name="description" maxLength={500} className="input" rows={2} placeholder="Short public description" />
+          </div>
           <div>
-            <label htmlFor="competition-frequency" className="label">
-              Frequency
-            </label>
+            <label htmlFor="competition-frequency" className="label">Frequency</label>
             <select id="competition-frequency" name="frequency" className="input" defaultValue="weekly">
               <option value="weekly">Weekly</option>
               <option value="daily">Daily</option>
             </select>
           </div>
-
           <div>
-            <label htmlFor="competition-entry-fee" className="label">
-              Entry fee (USDC)
-            </label>
-            <input
-              id="competition-entry-fee"
-              name="entryFee"
-              required
-              inputMode="decimal"
-              placeholder="10.00"
-              className="input"
-            />
-            <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">
-              Stored as base units. No payment is collected by this action.
-            </p>
+            <label htmlFor="competition-entry-fee" className="label">Entry fee (USDC)</label>
+            <input id="competition-entry-fee" name="entryFee" required inputMode="decimal" placeholder="10.00" className="input" />
+            <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">Stored as base units. No payment is collected by this action.</p>
           </div>
-
           <div>
-            <label htmlFor="competition-max-participants" className="label">
-              Maximum participants
-            </label>
-            <input
-              id="competition-max-participants"
-              name="maxParticipants"
-              type="number"
-              required
-              min={2}
-              max={100000}
-              defaultValue={100}
-              className="input"
-            />
+            <label htmlFor="competition-max-participants" className="label">Maximum participants</label>
+            <input id="competition-max-participants" name="maxParticipants" type="number" required min={2} max={100000} defaultValue={100} className="input" />
           </div>
-
           <div>
-            <label htmlFor="registration-opens" className="label">
-              Registration opens
-            </label>
-            <input
-              id="registration-opens"
-              name="registrationOpensAt"
-              type="datetime-local"
-              required
-              defaultValue={registrationOpens}
-              className="input"
-            />
+            <label htmlFor="competition-registration-opens" className="label">Registration opens (local time; stored as UTC)</label>
+            <input id="competition-registration-opens" name="registrationOpensAt" type="datetime-local" required defaultValue={registrationOpens} className="input" />
           </div>
-
           <div>
-            <label htmlFor="registration-closes" className="label">
-              Registration closes
-            </label>
-            <input
-              id="registration-closes"
-              name="registrationClosesAt"
-              type="datetime-local"
-              required
-              defaultValue={registrationCloses}
-              className="input"
-            />
+            <label htmlFor="competition-registration-closes" className="label">Registration closes (local time; stored as UTC)</label>
+            <input id="competition-registration-closes" name="registrationClosesAt" type="datetime-local" required defaultValue={registrationCloses} className="input" />
           </div>
-
           <div>
-            <label htmlFor="competition-starts" className="label">
-              Competition starts
-            </label>
-            <input
-              id="competition-starts"
-              name="competitionStartsAt"
-              type="datetime-local"
-              required
-              defaultValue={competitionStarts}
-              className="input"
-            />
+            <label htmlFor="competition-starts" className="label">Competition starts (local time; stored as UTC)</label>
+            <input id="competition-starts" name="competitionStartsAt" type="datetime-local" required defaultValue={competitionStarts} className="input" />
           </div>
-
           <div>
-            <label htmlFor="competition-ends" className="label">
-              Competition ends
-            </label>
-            <input
-              id="competition-ends"
-              name="competitionEndsAt"
-              type="datetime-local"
-              required
-              defaultValue={competitionEnds}
-              className="input"
-            />
+            <label htmlFor="competition-ends" className="label">Competition ends (local time; stored as UTC)</label>
+            <input id="competition-ends" name="competitionEndsAt" type="datetime-local" required defaultValue={competitionEnds} className="input" />
           </div>
-
-          <div className="flex items-end justify-end lg:col-span-2">
-            <button type="submit" className="btn-primary" disabled={Boolean(error)}>
-              Create draft
-            </button>
+          <div className="lg:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-3">
+            <p className="text-sm text-[var(--color-text-secondary)]">Publishing is a separate action. Paid entry is blocked from real confirmation until payment verification exists.</p>
+            <button type="submit" className="btn-primary">Create draft</button>
           </div>
         </form>
       </details>
 
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Recent competitions</h2>
-          <span className="text-sm text-[var(--color-text-tertiary)]">
-            {competitions.length} record{competitions.length === 1 ? '' : 's'}
-          </span>
+      <section className="card overflow-hidden">
+        <div className="border-b border-[var(--color-border)] px-6 py-5">
+          <h2 className="text-lg font-semibold">Competition records</h2>
+          <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">Edit only while upcoming + unpublished. Status transitions are DB-validated.</p>
         </div>
-
-        {!error && competitions.length === 0 ? (
-          <AdminEmptyState
-            title="No competitions yet"
-            description="Create a draft above. Drafts stay hidden from public pages until an administrator publishes them."
-          />
-        ) : null}
-
-        {competitions.length > 0 ? (
-          <div className="table-shell overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-sm">
-              <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-xs uppercase tracking-wide text-[var(--color-text-muted)]">
+        {competitions.length === 0 ? (
+          <div className="p-6"><AdminEmptyState title="No competitions yet" description="Create the first competition draft. It will remain hidden until you publish it." /></div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead className="bg-[var(--color-bg-secondary)] text-left text-[var(--color-text-tertiary)]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Competition</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Visibility</th>
-                  <th className="px-4 py-3 font-medium">Entry</th>
-                  <th className="px-4 py-3 font-medium">Participants</th>
-                  <th className="px-4 py-3 font-medium">Window</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  <th className="px-6 py-3 font-medium">Competition</th>
+                  <th className="px-6 py-3 font-medium">Schedule</th>
+                  <th className="px-6 py-3 font-medium">Participants</th>
+                  <th className="px-6 py-3 font-medium">State</th>
+                  <th className="px-6 py-3 font-medium">Controls</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--color-border)]">
+              <tbody>
                 {competitions.map((competition) => {
                   const terminal = ['completed', 'settled', 'cancelled'].includes(competition.status);
                   const isPaused = competition.status === 'paused';
-
+                  const canEdit = competition.status === 'upcoming' && !competition.is_published;
                   return (
-                    <tr key={competition.id} className="align-top">
-                      <td className="px-4 py-4">
-                        <p className="font-semibold">{competition.name}</p>
-                        <p className="mt-1 text-xs capitalize text-[var(--color-text-tertiary)]">
-                          {competition.frequency} · created {formatAdminDate(competition.created_at)}
-                        </p>
-                      </td>
-                      <td className="px-4 py-4">
-                        <StatusPill
-                          label={competition.status.replaceAll('_', ' ')}
-                          tone={statusTone(competition.status)}
-                        />
-                      </td>
-                      <td className="px-4 py-4">
-                        <StatusPill
-                          label={competition.is_published ? 'Published' : 'Draft'}
-                          tone={competition.is_published ? 'success' : 'neutral'}
-                        />
-                      </td>
-                      <td className="px-4 py-4 font-mono tabular-nums">
-                        {formatUsdcBaseUnits(competition.entry_fee)} USDC
-                      </td>
-                      <td className="px-4 py-4 font-mono tabular-nums">
-                        {competition.current_participants}/{competition.max_participants}
-                      </td>
-                      <td className="px-4 py-4 text-xs leading-relaxed text-[var(--color-text-tertiary)]">
-                        <p>Starts {formatAdminDate(competition.competition_starts_at)}</p>
-                        <p>Ends {formatAdminDate(competition.competition_ends_at)}</p>
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="flex flex-col items-end gap-2">
-                          {!terminal ? (
-                            <form action={setCompetitionPublishedAction}>
+                    <tr key={competition.id} className="border-t border-[var(--color-border)] align-top">
+                      <td className="px-6 py-4">
+                        <div className="font-medium text-[var(--color-text-primary)]">{competition.name}</div>
+                        <div className="mt-1 text-xs text-[var(--color-text-muted)]">{competition.frequency} · {formatUsdcBaseUnits(competition.entry_fee)} USDC · {competition.id.slice(0, 8)}</div>
+                        {competition.description ? <div className="mt-2 text-xs text-[var(--color-text-secondary)] max-w-md">{competition.description}</div> : null}
+                        {canEdit ? (
+                          <details className="mt-3">
+                            <summary className="cursor-pointer text-xs text-[var(--color-accent)]">Edit details</summary>
+                            <form action={updateCompetitionAction} className="mt-2 grid gap-2 rounded-lg border border-[var(--color-border)] p-3 bg-[var(--color-bg-secondary)]">
                               <input type="hidden" name="competitionId" value={competition.id} />
-                              <input
-                                type="hidden"
-                                name="publish"
-                                value={competition.is_published ? 'false' : 'true'}
-                              />
-                              <button type="submit" className="btn-outline btn-sm">
-                                {competition.is_published ? 'Unpublish' : 'Publish'}
-                              </button>
+                              <input name="name" defaultValue={competition.name} required minLength={3} maxLength={80} className="input text-xs" />
+                              <textarea name="description" defaultValue={competition.description ?? ''} maxLength={500} className="input text-xs" rows={2} />
+                              <div className="grid grid-cols-2 gap-2">
+                                <select name="frequency" defaultValue={competition.frequency} className="input text-xs"><option value="weekly">weekly</option><option value="daily">daily</option></select>
+                                <input name="entryFee" defaultValue={(Number(competition.entry_fee) / 1_000_000).toString()} className="input text-xs" />
+                                <input name="maxParticipants" type="number" min={2} defaultValue={competition.max_participants ?? 100} className="input text-xs" />
+                                <div />
+                                <label className="text-[10px] text-[var(--color-text-muted)]">Reg opens<input name="registrationOpensAt" type="datetime-local" defaultValue={isoToLocalInput(competition.registration_opens_at)} className="input text-xs mt-1" /></label>
+                                <label className="text-[10px] text-[var(--color-text-muted)]">Reg closes<input name="registrationClosesAt" type="datetime-local" defaultValue={isoToLocalInput(competition.registration_closes_at)} className="input text-xs mt-1" /></label>
+                                <label className="text-[10px] text-[var(--color-text-muted)]">Starts<input name="competitionStartsAt" type="datetime-local" defaultValue={isoToLocalInput(competition.competition_starts_at)} className="input text-xs mt-1" /></label>
+                                <label className="text-[10px] text-[var(--color-text-muted)]">Ends<input name="competitionEndsAt" type="datetime-local" defaultValue={isoToLocalInput(competition.competition_ends_at)} className="input text-xs mt-1" /></label>
+                              </div>
+                              <button type="submit" className="btn-outline btn-sm justify-self-start">Save</button>
+                            </form>
+                          </details>
+                        ) : null}
+                      </td>
+                      <td className="px-6 py-4 text-[var(--color-text-secondary)]">
+                        <div>Reg: {formatAdminDate(competition.registration_opens_at)}</div>
+                        <div className="mt-1">Close: {formatAdminDate(competition.registration_closes_at)}</div>
+                        <div className="mt-1">Start: {formatAdminDate(competition.competition_starts_at)}</div>
+                        <div className="mt-1">End: {formatAdminDate(competition.competition_ends_at)}</div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="font-medium text-[var(--color-text-primary)]">{competition.current_participants}{competition.max_participants ? ` / ${competition.max_participants}` : ''}</div>
+                        <div className="mt-1 text-xs text-[var(--color-text-muted)]">Public page shows participant list/status.</div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex flex-wrap gap-2">
+                          <StatusPill label={competition.status.replaceAll('_', ' ')} tone={statusTone(competition.status)} />
+                          <StatusPill label={competition.is_published ? 'published' : 'draft'} tone={competition.is_published ? 'success' : 'neutral'} />
+                        </div>
+                        {competition.is_settled ? <div className="mt-2 text-xs text-[var(--color-text-muted)]">Settled flag set.</div> : null}
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex flex-col gap-2 min-w-[220px]">
+                          {!terminal && competition.status !== 'paused' ? (
+                            <form action={setCompetitionPublishedAction} className="flex items-center gap-2">
+                              <input type="hidden" name="competitionId" value={competition.id} />
+                              <input type="hidden" name="publish" value={competition.is_published ? 'false' : 'true'} />
+                              <button type="submit" className="btn-outline btn-sm">{competition.is_published ? 'Unpublish' : 'Publish'}</button>
                             </form>
                           ) : null}
 
@@ -269,25 +194,23 @@ export default async function AdminCompetitionsPage({
                             <form action={setCompetitionPausedAction}>
                               <input type="hidden" name="competitionId" value={competition.id} />
                               <input type="hidden" name="pause" value={isPaused ? 'false' : 'true'} />
-                              <button type="submit" className="btn-outline btn-sm">
-                                {isPaused ? 'Resume' : 'Pause'}
-                              </button>
+                              <button type="submit" className="btn-outline btn-sm">{isPaused ? 'Resume' : 'Pause'}</button>
                             </form>
                           ) : null}
+
+                          <form action={transitionCompetitionStatusAction} className="flex items-center gap-2">
+                            <input type="hidden" name="competitionId" value={competition.id} />
+                            <select name="status" defaultValue={competition.status} className="input py-1.5 text-xs" aria-label={`Set status for ${competition.name}`}>
+                              {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}
+                            </select>
+                            <button type="submit" className="btn-outline btn-sm">Set</button>
+                          </form>
 
                           {!competition.is_settled && competition.status !== 'cancelled' ? (
                             <form action={cancelCompetitionAction} className="flex items-center gap-2">
                               <input type="hidden" name="competitionId" value={competition.id} />
-                              <input
-                                name="confirmation"
-                                required
-                                placeholder="Type CANCEL"
-                                aria-label={`Type CANCEL to cancel ${competition.name}`}
-                                className="input w-28 px-2 py-1.5 text-xs"
-                              />
-                              <button type="submit" className="btn-destructive btn-sm">
-                                Cancel
-                              </button>
+                              <input name="confirmation" required placeholder="Type CANCEL" aria-label={`Type CANCEL to cancel ${competition.name}`} className="input w-28 px-2 py-1.5 text-xs" />
+                              <button type="submit" className="btn-destructive btn-sm">Cancel</button>
                             </form>
                           ) : null}
                         </div>
@@ -298,15 +221,15 @@ export default async function AdminCompetitionsPage({
               </tbody>
             </table>
           </div>
-        ) : null}
+        )}
       </section>
 
       <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-5 text-sm text-[var(--color-text-tertiary)]">
         <h2 className="font-semibold text-[var(--color-text-primary)]">Operational guardrails</h2>
         <ul className="mt-3 grid gap-2 sm:grid-cols-2">
           <li>Publishing controls public visibility only.</li>
-          <li>Pausing removes the competition from public view and blocks new operations.</li>
-          <li>Cancelling is irreversible from this screen and hides the record.</li>
+          <li>Pause/unpublish/cancel do not confirm any USDC payment.</li>
+          <li>Status transitions are validated server-side and by DB trigger.</li>
           <li>Payments, prize funding and settlement remain disabled.</li>
         </ul>
       </section>
