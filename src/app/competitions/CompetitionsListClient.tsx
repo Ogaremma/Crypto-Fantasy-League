@@ -123,7 +123,7 @@ export default function CompetitionsListClient({
                     </div>
                     <div className="flex flex-wrap items-center gap-6 lg:gap-8">
                       <div className="text-center"><div className="text-xs text-[var(--color-text-tertiary)] mb-1">Entry Fee</div><div className="text-lg font-semibold font-mono text-[var(--color-text-primary)]">{formatUSDC(BigInt(comp.entry_fee || '0'))} <span className="text-sm text-[var(--color-text-tertiary)]">USDC</span></div></div>
-                      <div className="text-center"><div className="text-xs text-[var(--color-text-tertiary)] mb-1">Prize Pool</div><div className="text-lg font-semibold font-mono text-[var(--color-positive)]">{formatUSDC(BigInt(comp.prize_pool || '0'))} <span className="text-sm text-[var(--color-text-tertiary)]">USDC</span></div></div>
+                      <div className="text-center"><div className="text-xs text-[var(--color-text-tertiary)] mb-1">Prize Pool</div><div className="text-lg font-semibold font-mono text-[var(--color-warning)]">Unfunded · Prize pool not available yet</div></div>
                       <div className="text-center"><div className="text-xs text-[var(--color-text-tertiary)] mb-1">Participants</div><div className="text-lg font-semibold font-mono text-[var(--color-text-primary)]">{comp.current_participants}{comp.max_participants ? <span className="text-sm text-[var(--color-text-tertiary)]">/{comp.max_participants}</span> : null}</div></div>
                       <div className="flex gap-2">
                         <Link href={`/competitions/${comp.id}`} className="btn-secondary">View</Link>

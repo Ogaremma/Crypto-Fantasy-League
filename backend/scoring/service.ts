@@ -24,11 +24,20 @@ type SnapshotRow = {
   is_valid?: boolean | null;
 };
 
+type SquadRow = {
+  id: string;
+  user_id: string;
+  competition_id: string | null;
+  is_snapshot: boolean;
+};
+
 export type ScoreCompetitionResult = {
   competitionId: string;
   scoredEntries: number;
   skippedEntries: number;
+  excludedEntries: number;
   failures: Array<{ entryId: string; reason: string }>;
+  exclusions: Array<{ entryId: string; reason: string }>;
 };
 
 function asNumber(v: string | number): number {
@@ -79,7 +88,7 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
     .returns<EntryRow[]>();
   if (entriesErr) throw new Error(`Failed to load entries: ${entriesErr.message}`);
 
-  const result: ScoreCompetitionResult = { competitionId, scoredEntries: 0, skippedEntries: 0, failures: [] };
+  const result: ScoreCompetitionResult = { competitionId, scoredEntries: 0, skippedEntries: 0, excludedEntries: 0, failures: [], exclusions: [] };
 
   for (const entry of entries ?? []) {
     try {
@@ -107,6 +116,17 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
         result.skippedEntries++;
         continue;
       }
+
+      const { data: squad, error: squadErr } = await supabase
+        .from('squads')
+        .select('id,user_id,competition_id,is_snapshot')
+        .eq('id', entry.squad_id)
+        .maybeSingle<SquadRow>();
+      if (squadErr) throw new Error(`Failed to load squad: ${squadErr.message}`);
+      if (!squad) throw new Error('Squad not found for entry');
+      if (squad.is_snapshot !== true) throw new Error('Entry squad is not a locked snapshot (is_snapshot=false)');
+      if (squad.competition_id !== competitionId) throw new Error('Entry squad belongs to a different competition');
+      if (squad.user_id !== entry.user_id) throw new Error('Entry squad does not belong to the entry user');
 
       const { data: squadCoins, error: scErr } = await supabase
         .from('squad_coins')
@@ -214,7 +234,13 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
 
       result.scoredEntries++;
     } catch (err) {
-      result.failures.push({ entryId: entry.id, reason: errMsg(err) });
+      const msg = errMsg(err);
+      if (msg.includes('not a locked snapshot') || msg.includes('different competition') || msg.includes('does not belong to the entry user') || msg.includes('Squad not found')) {
+        result.excludedEntries++;
+        result.exclusions.push({ entryId: entry.id, reason: msg });
+      } else {
+        result.failures.push({ entryId: entry.id, reason: msg });
+      }
     }
   }
 
