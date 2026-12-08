@@ -128,13 +128,13 @@ export function OnboardingForm({
         </div>
       ) : null}
 
-      <div className="flex items-center gap-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4">
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-accent)] text-lg font-bold text-[var(--color-bg-primary)]">
+      <div className="flex items-center gap-3.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 sm:gap-4">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-base font-bold text-[var(--color-bg-primary)] sm:h-14 sm:w-14 sm:text-lg">
           {initials || '?'}
         </div>
-        <div>
-          <p className="text-sm font-semibold">{displayName || 'Your display name'}</p>
-          <p className="text-xs text-[var(--color-text-tertiary)]">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{displayName || 'Your display name'}</p>
+          <p className="truncate text-xs text-[var(--color-text-tertiary)]">
             @{username || 'username'}
           </p>
         </div>

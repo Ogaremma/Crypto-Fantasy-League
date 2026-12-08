@@ -11,7 +11,7 @@ function ConfigRow({
   tone?: 'success' | 'warning' | 'danger' | 'neutral';
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-[var(--color-border)] py-3 last:border-0">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] py-3 last:border-0 sm:gap-4">
       <span className="text-sm text-[var(--color-text-tertiary)]">{label}</span>
       <StatusPill label={value} tone={tone} />
     </div>

@@ -48,7 +48,7 @@ export default async function AdminWalletActivityPage() {
                   </td>
                   <td className="px-4 py-4 text-xs">{wallet.provider}</td>
                   <td className="px-4 py-4 text-xs">{wallet.chain_id}</td>
-                  <td className="px-4 py-4 font-mono text-xs">
+                  <td className="px-4 py-4 font-mono text-xs break-all">
                     {wallet.address ?? 'Not assigned'}
                   </td>
                   <td className="px-4 py-4">

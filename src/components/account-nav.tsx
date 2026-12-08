@@ -140,7 +140,7 @@ export function AccountNav({ compact = false }: { compact?: boolean }) {
         <Link href="/login" className="btn-outline hidden sm:inline-flex">
           Log in
         </Link>
-        <Link href="/signup" className="btn-primary">
+        <Link href="/signup" className="btn-primary px-3.5 py-2 text-xs sm:px-5 sm:py-2.5 sm:text-sm">
           <span className="hidden sm:inline">Create account</span>
           <span className="sm:hidden">Sign up</span>
         </Link>
@@ -156,18 +156,18 @@ export function AccountNav({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
-        className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] py-1.5 pl-1.5 pr-3 text-left transition-colors hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+        className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] py-1.5 pl-1.5 pr-2.5 text-left transition-colors hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] sm:pr-3"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Open account menu"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-accent)] text-xs font-bold text-[var(--color-bg-primary)]">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)] text-xs font-bold text-[var(--color-bg-primary)]">
           {initialsFor(account) || '?'}
         </span>
         {!compact ? (
           <span className="hidden max-w-[9rem] truncate text-sm font-medium sm:block">{label}</span>
         ) : null}
-        <svg className="h-4 w-4 text-[var(--color-text-tertiary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="h-4 w-4 shrink-0 text-[var(--color-text-tertiary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
@@ -175,7 +175,7 @@ export function AccountNav({ compact = false }: { compact?: boolean }) {
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] shadow-xl"
+          className="absolute right-0 z-50 mt-2 w-60 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] shadow-xl"
         >
           <div className="border-b border-[var(--color-border)] px-4 py-3">
             <p className="truncate text-sm font-semibold">{label}</p>

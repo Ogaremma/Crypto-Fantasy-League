@@ -97,6 +97,7 @@
 
   html {
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
@@ -106,6 +107,7 @@
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
     transition: background-color var(--transition-base), color var(--transition-base);
   }
 
@@ -156,7 +158,7 @@
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed sm:px-5;
     --tw-ring-color: var(--color-accent);
     --tw-ring-offset-color: var(--color-bg-primary);
   }
@@ -210,19 +212,19 @@
   }
 
   .btn-sm {
-    @apply px-3 py-1.5 text-xs;
+    @apply min-h-[36px] px-3 py-1.5 text-xs;
   }
 
   .btn-lg {
-    @apply px-7 py-3.5 text-base;
+    @apply min-h-[48px] px-5 py-3 text-sm sm:px-7 sm:py-3.5 sm:text-base;
   }
 
   .btn-icon {
-    @apply p-2.5;
+    @apply min-h-[40px] min-w-[40px] p-2.5;
   }
 
   .input {
-    @apply w-full rounded-xl border px-4 py-3 text-sm transition-all duration-200 focus:outline-none focus:ring-2 disabled:cursor-not-allowed;
+    @apply min-h-[44px] w-full rounded-xl border px-3.5 py-2.5 text-base transition-all duration-200 focus:outline-none focus:ring-2 disabled:cursor-not-allowed sm:px-4 sm:py-3 sm:text-sm;
     border-color: var(--color-border-strong);
     background: var(--color-bg-card);
     color: var(--color-text-primary);
@@ -267,16 +269,16 @@
   }
 
   .card-header {
-    @apply border-b px-6 py-4;
+    @apply border-b px-4 py-3.5 sm:px-6 sm:py-4;
     border-color: var(--color-border);
   }
 
   .card-content {
-    @apply p-6;
+    @apply p-4 sm:p-6;
   }
 
   .card-footer {
-    @apply rounded-b-2xl border-t px-6 py-4;
+    @apply rounded-b-2xl border-t px-4 py-3.5 sm:px-6 sm:py-4;
     border-color: var(--color-border);
     background: var(--color-bg-secondary);
   }
@@ -350,8 +352,27 @@
   }
 
   .section-label {
-    @apply text-xs font-semibold uppercase tracking-[0.2em];
+    @apply text-[11px] font-semibold uppercase tracking-[0.18em] sm:text-xs sm:tracking-[0.2em];
     color: var(--color-text-muted);
+  }
+
+  .page-title {
+    @apply text-2xl font-bold leading-[1.15] tracking-tight sm:text-3xl lg:text-4xl;
+    color: var(--color-text-primary);
+  }
+
+  .page-subtitle {
+    @apply mt-2 max-w-2xl text-sm leading-relaxed sm:text-base;
+    color: var(--color-text-secondary);
+  }
+
+  .section-title {
+    @apply text-lg font-semibold leading-snug tracking-tight sm:text-xl;
+    color: var(--color-text-primary);
+  }
+
+  .stat-value {
+    @apply font-mono text-xl font-bold tabular-nums sm:text-2xl;
   }
 
   .table-shell {

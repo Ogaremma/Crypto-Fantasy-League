@@ -2,7 +2,7 @@
 
 import { useFormState } from "react-dom";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signInAction, } from "@/app/(auth)/actions";
 import type { AuthState } from "@shared/auth/action-state";
 import { getSupabaseBrowserClient } from '@frontend/lib/supabase/client';
@@ -26,8 +26,24 @@ export function LoginForm({
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const googleEnabled = isGoogleOAuthEnabled();
-  const { token: captchaToken, error: captchaError, isConfigured: captchaConfigured, isVerified: captchaVerified, handleVerify, handleExpired, handleError } = useTurnstile();
+  const {
+    token: captchaToken,
+    error: captchaError,
+    isConfigured: captchaConfigured,
+    isVerified: captchaVerified,
+    widgetRef: captchaWidgetRef,
+    handleVerify,
+    handleExpired,
+    handleError,
+    reset: resetCaptcha,
+  } = useTurnstile();
   const isFormDisabled = captchaConfigured && !captchaVerified;
+
+  useEffect(() => {
+    if (state.resetCaptcha && state.attempt) {
+      resetCaptcha();
+    }
+  }, [state.attempt, state.resetCaptcha, resetCaptcha]);
 
   async function handleGoogleSignIn() {
     setGoogleError(null);
@@ -131,7 +147,13 @@ export function LoginForm({
 
         {captchaConfigured && (
           <div>
-            <TurnstileCaptcha action="login" onVerify={handleVerify} onExpired={handleExpired} onError={handleError} />
+            <TurnstileCaptcha
+              action="login"
+              widgetRef={captchaWidgetRef}
+              onVerify={handleVerify}
+              onExpired={handleExpired}
+              onError={handleError}
+            />
             {captchaError && (
               <p className="mt-2 text-sm text-red-600 dark:text-red-400" role="alert">{captchaError}</p>
             )}

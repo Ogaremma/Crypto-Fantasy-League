@@ -59,11 +59,11 @@ export default async function AdminCompetitionsPage({
       {error ? <AdminServiceNotice error={error} /> : null}
 
       <details className="card overflow-hidden">
-        <summary className="cursor-pointer list-none px-6 py-5 font-semibold marker:hidden">
-          Create competition
-          <span className="ml-2 text-sm font-normal text-[var(--color-text-tertiary)]">Draft only — nothing is published automatically.</span>
+        <summary className="cursor-pointer list-none px-4 py-4 font-semibold marker:hidden sm:px-6 sm:py-5">
+          <span>Create competition</span>
+          <span className="mt-1 block text-xs font-normal text-[var(--color-text-tertiary)] sm:ml-2 sm:mt-0 sm:inline sm:text-sm">Draft only — nothing is published automatically.</span>
         </summary>
-        <form action={createCompetitionAction} className="grid gap-5 border-t border-[var(--color-border)] p-6 lg:grid-cols-2">
+        <form action={createCompetitionAction} className="grid gap-4 border-t border-[var(--color-border)] p-4 sm:gap-5 sm:p-6 lg:grid-cols-2">
           <div className="lg:col-span-2">
             <label htmlFor="competition-name" className="label">Competition name</label>
             <input id="competition-name" name="name" required minLength={3} maxLength={80} placeholder="Weekend Momentum Cup" className="input" />
@@ -104,17 +104,17 @@ export default async function AdminCompetitionsPage({
             <label htmlFor="competition-ends" className="label">Competition ends (local time; stored as UTC)</label>
             <input id="competition-ends" name="competitionEndsAt" type="datetime-local" required defaultValue={competitionEnds} className="input" />
           </div>
-          <div className="lg:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-3">
-            <p className="text-sm text-[var(--color-text-secondary)]">Publishing is a separate action. Paid entry is blocked from real confirmation until payment verification exists.</p>
-            <button type="submit" className="btn-primary">Create draft</button>
+          <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 lg:col-span-2">
+            <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">Publishing is a separate action. Paid entry is blocked from real confirmation until payment verification exists.</p>
+            <button type="submit" className="btn-primary w-full shrink-0 sm:w-auto">Create draft</button>
           </div>
         </form>
       </details>
 
       <section className="card overflow-hidden">
-        <div className="border-b border-[var(--color-border)] px-6 py-5">
-          <h2 className="text-lg font-semibold">Competition records</h2>
-          <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">Edit only while upcoming + unpublished. Status transitions are DB-validated.</p>
+        <div className="border-b border-[var(--color-border)] px-4 py-4 sm:px-6 sm:py-5">
+          <h2 className="section-title">Competition records</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-tertiary)]">Edit only while upcoming + unpublished. Status transitions are DB-validated.</p>
         </div>
         {competitions.length === 0 ? (
           <div className="p-6"><AdminEmptyState title="No competitions yet" description="Create the first competition draft. It will remain hidden until you publish it." /></div>

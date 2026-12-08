@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useFormState } from "react-dom";
 import Link from "next/link";
 import { requestPasswordResetAction, } from "@/app/(auth)/actions";
@@ -12,8 +13,24 @@ const initialState: AuthState = { status: "idle" };
 
 export function ForgotPasswordForm() {
   const [state, formAction] = useFormState(requestPasswordResetAction, initialState);
-  const { token: captchaToken, error: captchaError, isConfigured: captchaConfigured, isVerified: captchaVerified, handleVerify, handleExpired, handleError } = useTurnstile();
+  const {
+    token: captchaToken,
+    error: captchaError,
+    isConfigured: captchaConfigured,
+    isVerified: captchaVerified,
+    widgetRef: captchaWidgetRef,
+    handleVerify,
+    handleExpired,
+    handleError,
+    reset: resetCaptcha,
+  } = useTurnstile();
   const isFormDisabled = captchaConfigured && !captchaVerified;
+
+  useEffect(() => {
+    if (state.resetCaptcha && state.attempt) {
+      resetCaptcha();
+    }
+  }, [state.attempt, state.resetCaptcha, resetCaptcha]);
 
   return (
     <form action={formAction} className="space-y-5" noValidate>
@@ -38,9 +55,15 @@ export function ForgotPasswordForm() {
         error={state.fieldErrors?.email}
       />
 
-      {captchaConfigured && (
-        <div>
-          <TurnstileCaptcha action="forgot-password" onVerify={handleVerify} onExpired={handleExpired} onError={handleError} />
+        {captchaConfigured && (
+          <div>
+            <TurnstileCaptcha
+              action="forgot-password"
+              widgetRef={captchaWidgetRef}
+              onVerify={handleVerify}
+              onExpired={handleExpired}
+              onError={handleError}
+            />
           {captchaError && (
             <p className="mt-2 text-sm text-red-600 dark:text-red-400" role="alert">
               {captchaError}

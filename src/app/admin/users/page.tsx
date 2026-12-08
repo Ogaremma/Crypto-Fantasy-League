@@ -53,7 +53,7 @@ export default async function AdminUsersPage({
       {error ? <AdminServiceNotice error={error} /> : null}
 
       <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <form method="get" className="flex w-full max-w-md items-center gap-2">
+        <form method="get" className="flex w-full max-w-md flex-wrap items-center gap-2 sm:flex-nowrap">
           <label htmlFor="user-search" className="sr-only">
             Search users
           </label>
@@ -62,7 +62,7 @@ export default async function AdminUsersPage({
             name="search"
             defaultValue={search}
             placeholder="Search username or display name"
-            className="input"
+            className="input min-w-0 flex-1"
           />
           <button type="submit" className="btn-outline shrink-0">
             Search

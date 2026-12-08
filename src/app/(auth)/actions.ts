@@ -2,16 +2,23 @@
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { env, isSupabaseConfigured, getTurnstileSecretKey } from '@/lib/config';
+import {
+  env,
+  isSupabaseConfigured,
+  isTurnstileConfigured,
+  getTurnstileSecretKey,
+} from '@/lib/config';
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import {
   displayNameSchema,
+  emailOtpSchema,
   emailSchema,
   passwordSchema,
   sanitizeNextPath,
   usernameSchema,
   validateSignUpInput,
 } from '@shared/auth/validation';
+import { mapSupabaseAuthError, type SupabaseAuthErrorLike } from '@shared/auth/errors';
 import { rateLimit } from '@backend/auth/rate-limit';
 import type { AuthState } from '@shared/auth/action-state';
 
@@ -32,17 +39,16 @@ async function getClientIp(): Promise<string> {
   );
 }
 
-function mapAuthError(message: string): string {
-  const normalized = message.toLowerCase();
-  if (normalized.includes('invalid login')) return 'Invalid email or password.';
-  if (normalized.includes('email not confirmed')) {
-    return 'Please confirm your email address before signing in.';
-  }
-  if (normalized.includes('password')) return 'Password does not meet the requirements.';
-  if (normalized.includes('rate') || normalized.includes('too many')) {
-    return 'Too many attempts. Please wait a moment and try again.';
-  }
-  return 'Unable to complete that request. Please try again.';
+function logAuthFailure(
+  action: string,
+  error: SupabaseAuthErrorLike & { name?: string | null }
+): void {
+  // Log only non-sensitive metadata so Vercel runtime logs surface root causes without exposing credentials or PII.
+  console.error(`[auth:${action}] Supabase Auth request failed`, {
+    code: error.code ?? null,
+    status: error.status ?? null,
+    name: error.name ?? null,
+  });
 }
 
 function stringField(formData: FormData, key: string): string {
@@ -59,6 +65,9 @@ async function validateTurnstileToken(token: string | null): Promise<TurnstileCh
   // If no server-side secret is configured, pass the token through to Supabase
   // so Supabase Bot and Abuse Protection can verify it (avoids double-verification).
   if (!secretKey) {
+    if (isTurnstileConfigured() && !token) {
+      return { ok: false };
+    }
     return { ok: true, captchaTokenForSupabase: token || undefined };
   }
 
@@ -93,7 +102,12 @@ export async function signUpAction(
 
   const limiter = rateLimit(`signup:${await getClientIp()}`, 5, 10 * 60_000);
   if (!limiter.allowed) {
-    return { status: 'error', message: 'Too many signup attempts. Please try again later.' };
+    return {
+      status: 'error',
+      message: 'Too many signup attempts. Please try again later.',
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   const input = {
@@ -105,7 +119,7 @@ export async function signUpAction(
   };
 
   const validation = validateSignUpInput(input);
-  if (!validation.success) {
+  if (!validation.success || !validation.data) {
     return {
       status: 'error',
       message: 'Please fix the highlighted fields.',
@@ -113,46 +127,56 @@ export async function signUpAction(
     };
   }
 
-  const captchaToken = stringField(formData, 'captchaToken');
+  const normalized = validation.data;
+  const captchaToken = stringField(formData, 'captchaToken').trim();
   const turnstile = await validateTurnstileToken(captchaToken);
   if (!turnstile.ok) {
     return {
       status: 'error',
       message: 'CAPTCHA verification failed. Please complete the challenge and try again.',
       fieldErrors: { captchaToken: 'Invalid or missing CAPTCHA token.' },
+      attempt: Date.now(),
+      resetCaptcha: true,
     };
   }
 
   const supabase = await getSupabaseServerClient();
   const { data, error } = await supabase.auth.signUp({
-    email: input.email,
-    password: input.password,
+    email: normalized.email,
+    password: normalized.password,
     options: {
-      emailRedirectTo: `${await getOrigin()}/auth/confirm?next=/onboarding`,
       captchaToken: turnstile.captchaTokenForSupabase,
       data: {
-        username: input.username.trim(),
-        display_name: input.displayName.trim(),
+        username: normalized.username,
+        display_name: normalized.displayName,
       },
     },
   });
 
   if (error) {
-    return { status: 'error', message: mapAuthError(error.message) };
+    logAuthFailure('signup', error);
+    const mapped = mapSupabaseAuthError(error, 'signup');
+    return {
+      status: 'error',
+      message: mapped.message,
+      fieldErrors: mapped.fieldErrors,
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   // Always redirect to email verification unless the email is already confirmed.
   // Never reveal whether an email already exists. Supabase may return an
   // obfuscated user with no identities in that case.
   if (data.user && data.user.identities && data.user.identities.length === 0) {
-    redirect(`/verify-email?email=${encodeURIComponent(input.email)}`);
+    redirect(`/verify-email?email=${encodeURIComponent(normalized.email)}`);
   }
 
   if (data.user?.email_confirmed_at) {
     redirect('/onboarding');
   }
 
-  redirect(`/verify-email?email=${encodeURIComponent(input.email)}`);
+  redirect(`/verify-email?email=${encodeURIComponent(normalized.email)}`);
 }
 
 export async function signInAction(
@@ -168,7 +192,12 @@ export async function signInAction(
 
   const limiter = rateLimit(`login:${await getClientIp()}`, 10, 5 * 60_000);
   if (!limiter.allowed) {
-    return { status: 'error', message: 'Too many sign-in attempts. Please try again later.' };
+    return {
+      status: 'error',
+      message: 'Too many sign-in attempts. Please try again later.',
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   const email = stringField(formData, 'email').trim().toLowerCase();
@@ -180,13 +209,15 @@ export async function signInAction(
     return { status: 'error', message: 'Invalid email or password.' };
   }
 
-  const captchaToken = stringField(formData, 'captchaToken');
+  const captchaToken = stringField(formData, 'captchaToken').trim();
   const turnstile = await validateTurnstileToken(captchaToken);
   if (!turnstile.ok) {
     return {
       status: 'error',
       message: 'CAPTCHA verification failed. Please complete the challenge and try again.',
       fieldErrors: { captchaToken: 'Invalid or missing CAPTCHA token.' },
+      attempt: Date.now(),
+      resetCaptcha: true,
     };
   }
 
@@ -198,7 +229,15 @@ export async function signInAction(
   });
 
   if (error || !data.user) {
-    return { status: 'error', message: mapAuthError(error?.message ?? 'Invalid login') };
+    if (error) logAuthFailure('login', error);
+    const mapped = mapSupabaseAuthError(error ?? 'Invalid login', 'login');
+    return {
+      status: 'error',
+      message: mapped.message,
+      fieldErrors: mapped.fieldErrors,
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   const { data: assurance } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -330,25 +369,43 @@ export async function requestPasswordResetAction(
     };
   }
 
-  const captchaToken = stringField(formData, 'captchaToken');
+  const captchaToken = stringField(formData, 'captchaToken').trim();
   const turnstile = await validateTurnstileToken(captchaToken);
   if (!turnstile.ok) {
     return {
       status: 'error',
       message: 'CAPTCHA verification failed. Please complete the challenge and try again.',
       fieldErrors: { captchaToken: 'Invalid or missing CAPTCHA token.' },
+      attempt: Date.now(),
+      resetCaptcha: true,
     };
   }
 
   const supabase = await getSupabaseServerClient();
-  await supabase.auth.resetPasswordForEmail(parsedEmail.data, {
+  const { error } = await supabase.auth.resetPasswordForEmail(parsedEmail.data, {
     redirectTo: `${await getOrigin()}/auth/callback?next=/reset-password`,
     captchaToken: turnstile.captchaTokenForSupabase,
   });
 
+  if (error) {
+    logAuthFailure('reset-request', error);
+    const mapped = mapSupabaseAuthError(error, 'reset');
+    if (mapped.captchaFailed || mapped.emailDeliveryFailed) {
+      return {
+        status: 'error',
+        message: mapped.message,
+        fieldErrors: mapped.fieldErrors,
+        attempt: Date.now(),
+        resetCaptcha: true,
+      };
+    }
+  }
+
   return {
     status: 'success',
     message: 'If an account exists for that email, a reset link has been sent.',
+    attempt: Date.now(),
+    resetCaptcha: true,
   };
 }
 
@@ -399,10 +456,112 @@ export async function resetPasswordAction(
 
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
-    return { status: 'error', message: mapAuthError(error.message) };
+    logAuthFailure('reset-password', error);
+    return { status: 'error', message: mapSupabaseAuthError(error, 'reset').message };
   }
 
   redirect('/login?message=password_updated');
+}
+
+export async function verifyEmailOtpAction(
+  _prevState: AuthState,
+  formData: FormData
+): Promise<AuthState> {
+  if (!isSupabaseConfigured()) {
+    return { status: 'error', message: 'Supabase is not configured.' };
+  }
+
+  const ip = await getClientIp();
+  const ipLimiter = rateLimit(`verify-otp-ip:${ip}`, 10, 10 * 60_000);
+  if (!ipLimiter.allowed) {
+    return {
+      status: 'error',
+      message: 'Too many verification attempts. Please wait a moment and try again.',
+      attempt: Date.now(),
+    };
+  }
+
+  const emailRaw = stringField(formData, 'email').trim().toLowerCase();
+  const tokenRaw = stringField(formData, 'token').replace(/\s+/g, '');
+
+  const parsedEmail = emailSchema.safeParse(emailRaw);
+  const parsedToken = emailOtpSchema.safeParse(tokenRaw);
+
+  const fieldErrors: Record<string, string> = {};
+  if (!parsedEmail.success) {
+    fieldErrors.email = 'Enter the email address you used to sign up.';
+  }
+  if (!parsedToken.success) {
+    fieldErrors.token =
+      parsedToken.error.issues[0]?.message ?? 'Enter the 6-digit verification code.';
+  }
+
+  if (Object.keys(fieldErrors).length > 0 || !parsedEmail.success || !parsedToken.success) {
+    return {
+      status: 'error',
+      message: 'Enter your email address and the 6-digit verification code.',
+      fieldErrors,
+      attempt: Date.now(),
+    };
+  }
+
+  const emailLimiter = rateLimit(`verify-otp-email:${parsedEmail.data}`, 6, 10 * 60_000);
+  if (!emailLimiter.allowed) {
+    return {
+      status: 'error',
+      message: 'Too many verification attempts for this email. Please wait and request a new code.',
+      attempt: Date.now(),
+    };
+  }
+
+  const supabase = await getSupabaseServerClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: parsedEmail.data,
+    token: parsedToken.data,
+    type: 'email',
+  });
+
+  if (error) {
+    logAuthFailure('verify-otp', error);
+    const mapped = mapSupabaseAuthError(error, 'verify-otp');
+    return {
+      status: 'error',
+      message: mapped.message,
+      fieldErrors: mapped.fieldErrors,
+      attempt: Date.now(),
+    };
+  }
+
+  const user = data.user ?? (await supabase.auth.getUser()).data.user;
+  if (!user || !user.email_confirmed_at) {
+    return {
+      status: 'error',
+      message:
+        'Verification completed, but your session could not be established. Please log in with your email and password.',
+      attempt: Date.now(),
+    };
+  }
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('status, onboarding_completed, username')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (profile?.status && profile.status !== 'active') {
+    await supabase.auth.signOut();
+    return {
+      status: 'error',
+      message: 'This account is not available.',
+      attempt: Date.now(),
+    };
+  }
+
+  if (!profile || !profile.onboarding_completed || !profile.username) {
+    redirect('/onboarding');
+  }
+
+  redirect('/dashboard');
 }
 
 export async function resendVerificationAction(
@@ -413,25 +572,92 @@ export async function resendVerificationAction(
     return { status: 'error', message: 'Supabase is not configured.' };
   }
 
-  const limiter = rateLimit(`resend:${await getClientIp()}`, 3, 10 * 60_000);
-  if (!limiter.allowed) {
-    return { status: 'error', message: 'Too many requests. Please try again later.' };
+  const ip = await getClientIp();
+  const ipLimiter = rateLimit(`resend:${ip}`, 3, 10 * 60_000);
+  if (!ipLimiter.allowed) {
+    return {
+      status: 'error',
+      message: 'Too many requests. Please wait before requesting another code.',
+      resendCooldownSeconds: ipLimiter.retryAfterSeconds,
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   const email = stringField(formData, 'email').trim().toLowerCase();
   const parsedEmail = emailSchema.safeParse(email);
   if (!parsedEmail.success) {
-    return { status: 'success', message: 'If that address can be used, a new email is on its way.' };
+    return {
+      status: 'error',
+      message: 'Enter a valid email address to resend your code.',
+      fieldErrors: { email: 'Enter a valid email address.' },
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
+  }
+
+  const captchaToken = stringField(formData, 'captchaToken').trim();
+  const turnstile = await validateTurnstileToken(captchaToken);
+  if (!turnstile.ok) {
+    return {
+      status: 'error',
+      message: 'CAPTCHA verification failed. Please complete the challenge and try again.',
+      fieldErrors: { captchaToken: 'Invalid or missing CAPTCHA token.' },
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
+  }
+
+  const emailCooldown = rateLimit(`resend-email:${parsedEmail.data}`, 1, 60_000);
+  if (!emailCooldown.allowed) {
+    return {
+      status: 'error',
+      message: `Please wait ${emailCooldown.retryAfterSeconds}s before requesting another code.`,
+      resendCooldownSeconds: emailCooldown.retryAfterSeconds,
+      attempt: Date.now(),
+      resetCaptcha: true,
+    };
   }
 
   const supabase = await getSupabaseServerClient();
-  await supabase.auth.resend({
+  const { error } = await supabase.auth.resend({
     type: 'signup',
     email: parsedEmail.data,
-    options: { emailRedirectTo: `${await getOrigin()}/auth/confirm?next=/onboarding` },
+    options: {
+      captchaToken: turnstile.captchaTokenForSupabase,
+    },
   });
 
-  return { status: 'success', message: 'If that address can be used, a new email is on its way.' };
+  if (error) {
+    logAuthFailure('resend-verification', error);
+    const mapped = mapSupabaseAuthError(error, 'resend');
+    if (mapped.captchaFailed || mapped.emailDeliveryFailed) {
+      return {
+        status: 'error',
+        message: mapped.message,
+        fieldErrors: mapped.fieldErrors,
+        attempt: Date.now(),
+        resetCaptcha: true,
+      };
+    }
+    if (error.status === 429 || (error.code ?? '').toLowerCase().includes('rate_limit')) {
+      return {
+        status: 'error',
+        message: mapped.message,
+        resendCooldownSeconds: 60,
+        attempt: Date.now(),
+        resetCaptcha: true,
+      };
+    }
+  }
+
+  return {
+    status: 'success',
+    message: 'If that address can be verified, a new 6-digit verification code is on its way.',
+    resendCooldownSeconds: 60,
+    attempt: Date.now(),
+    resetCaptcha: true,
+  };
 }
 
 export async function completeOnboardingAction(

@@ -114,23 +114,23 @@ export function AccountSettings() {
   }
 
   return (
-    <section id="security" className="card-glass p-6">
+    <section id="security" className="card-glass p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Account</h2>
-          <p className="mt-1 text-sm text-[var(--color-text-tertiary)]">
+        <div className="min-w-0">
+          <h2 className="section-title">Account</h2>
+          <p className="mt-1 break-all text-sm text-[var(--color-text-tertiary)]">
             Signed in as {account.email}
           </p>
         </div>
-        <span className={account.emailVerified ? 'badge-success' : 'badge-warning'}>
+        <span className={account.emailVerified ? 'badge-success shrink-0' : 'badge-warning shrink-0'}>
           {account.emailVerified ? 'Email verified' : 'Email unverified'}
         </span>
       </div>
 
       <dl className="mt-5 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl bg-[var(--color-bg-secondary)] p-3">
+        <div className="min-w-0 rounded-xl bg-[var(--color-bg-secondary)] p-3">
           <dt className="text-xs uppercase tracking-wide text-[var(--color-text-muted)]">Username</dt>
-          <dd className="mt-1 text-sm font-medium">
+          <dd className="mt-1 truncate text-sm font-medium">
             {account.username ? (
               <Link href={`/profile/${encodeURIComponent(account.username)}`} className="underline-offset-4 hover:underline">
                 @{account.username}

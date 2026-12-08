@@ -30,7 +30,24 @@ export function SignUpForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [availability, setAvailability] = useState<Availability>({ state: "idle" });
-  const { token: captchaToken, error: captchaError, isConfigured: captchaConfigured, isVerified: captchaVerified, handleVerify, handleExpired, handleError } = useTurnstile();
+  const {
+    token: captchaToken,
+    error: captchaError,
+    isConfigured: captchaConfigured,
+    isVerified: captchaVerified,
+    widgetRef: captchaWidgetRef,
+    handleVerify,
+    handleExpired,
+    handleError,
+    reset: resetCaptcha,
+  } = useTurnstile();
+
+  // Turnstile tokens are single-use; reset the widget whenever the server rejects or consumes a submission.
+  useEffect(() => {
+    if (state.resetCaptcha && state.attempt) {
+      resetCaptcha();
+    }
+  }, [state.attempt, state.resetCaptcha, resetCaptcha]);
 
   const strength = useMemo(() => getPasswordStrength(password), [password]);
 
@@ -133,7 +150,7 @@ export function SignUpForm() {
         error={state.fieldErrors?.displayName}
       />
 
-      <div className={hintClass}>
+      <div>
         <AuthField
           label="Username"
           name="username"
@@ -144,7 +161,9 @@ export function SignUpForm() {
           maxLength={USERNAME_MAX_LENGTH}
           error={usernameError}
         />
-        <p className="mt-1.5 -translate-y-1 text-xs">{usernameHint}</p>
+        <p className={`mt-1.5 text-xs leading-relaxed ${hintClass ?? "text-[var(--color-text-muted)]"}`}>
+          {usernameHint}
+        </p>
       </div>
 
       <AuthField
@@ -204,7 +223,13 @@ export function SignUpForm() {
 
       {captchaConfigured && (
         <div>
-          <TurnstileCaptcha action="signup" onVerify={handleVerify} onExpired={handleExpired} onError={handleError} />
+          <TurnstileCaptcha
+            action="signup"
+            widgetRef={captchaWidgetRef}
+            onVerify={handleVerify}
+            onExpired={handleExpired}
+            onError={handleError}
+          />
           {captchaError && (
             <p className="mt-2 text-sm text-red-600 dark:text-red-400" role="alert">
               {captchaError}

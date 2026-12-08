@@ -44,25 +44,25 @@ export function AuthShell({
           </div>
         </aside>
 
-        <main className="flex min-h-screen flex-col">
-          <header className="flex h-16 items-center justify-between px-5 sm:px-8">
-            <Link href="/" className="flex items-center gap-2 lg:invisible" aria-label="Crypto Fantasy League home">
+        <main className="flex min-h-screen min-w-0 flex-col">
+          <header className="flex h-14 items-center justify-between px-4 sm:h-16 sm:px-8">
+            <Link href="/" className="flex min-w-0 items-center gap-2 lg:invisible" aria-label="Crypto Fantasy League home">
               <BrandMark />
-              <span className="text-sm font-bold tracking-tight">CFL</span>
+              <span className="truncate text-sm font-bold tracking-tight">CFL</span>
             </Link>
             <ThemeToggleCompact />
           </header>
 
-          <div className="flex flex-1 items-center justify-center px-5 py-10 sm:px-8">
-            <div className="w-full max-w-md animate-slide-up">
-              <div className="mb-8">
-                <h2 className="text-3xl font-semibold tracking-tight">{title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-tertiary)]">
+          <div className="flex flex-1 items-center justify-center px-4 py-6 sm:px-8 sm:py-10">
+            <div className="w-full max-w-md min-w-0 animate-slide-up">
+              <div className="mb-6 sm:mb-8">
+                <h2 className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{title}</h2>
+                <p className="mt-2.5 text-sm leading-relaxed text-[var(--color-text-tertiary)] sm:text-[15px]">
                   {subtitle}
                 </p>
               </div>
               {children}
-              {footer ? <div className="mt-8 text-sm text-[var(--color-text-tertiary)]">{footer}</div> : null}
+              {footer ? <div className="mt-7 text-sm text-[var(--color-text-tertiary)] sm:mt-8">{footer}</div> : null}
             </div>
           </div>
         </main>

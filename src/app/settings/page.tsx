@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ThemeToggleCompact } from '@/components/theme-toggle';
-import { AccountNav } from '@/components/account-nav';
+import { AppHeader } from '@/components/app-header';
 import { AccountSettings } from '@/components/account-settings';
 import { cn } from '@/lib/utils';
 import { isDemoMode } from '@/lib/config';
@@ -62,31 +62,12 @@ export default function SettingsPage() {
   if (!isHydrated) {
     return (
       <div className="min-h-screen bg-[var(--color-bg-primary)]">
-        <header className="sticky top-0 z-50 glass border-b border-[var(--color-border)]">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="flex h-16 items-center justify-between">
-              <Link href="/" className="flex items-center gap-3" aria-label="Crypto Fantasy League Home">
-                <svg className="h-9 w-9" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                  <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M16 8L22 14V22L16 28L10 22V14L16 8Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>
-                  <path d="M16 14V22" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M10 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M22 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                </svg>
-                <span className="font-bold text-xl tracking-tight">Crypto Fantasy League</span>
-              </Link>
-              <div className="flex items-center gap-3">
-                <ThemeToggleCompact />
-                <AccountNav />
-              </div>
-            </div>
-          </div>
-        </header>
-        <main className="flex-1 flex items-center justify-center">
-          <div className="animate-pulse space-y-4 w-96">
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl"></div>
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl w-3/4"></div>
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl w-1/2"></div>
+        <AppHeader active="settings" />
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="w-full max-w-sm animate-pulse space-y-4">
+            <div className="h-8 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
+            <div className="h-8 w-3/4 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
+            <div className="h-8 w-1/2 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
           </div>
         </main>
       </div>
@@ -95,45 +76,13 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
-      <header className="sticky top-0 z-50 glass border-b border-[var(--color-border)]">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <Link href="/" className="flex items-center gap-3" aria-label="Crypto Fantasy League Home">
-              <svg className="h-9 w-9" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2"/>
-                <path d="M16 8L22 14V22L16 28L10 22V14L16 8Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>
-                <path d="M16 14V22" stroke="currentColor" strokeWidth="2"/>
-                <path d="M10 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                <path d="M22 14L16 22" stroke="currentColor" strokeWidth="2"/>
-              </svg>
-              <span className="font-bold text-xl tracking-tight">Crypto Fantasy League</span>
-            </Link>
+      <AppHeader active="settings" showDemoBadge />
 
-            <nav className="hidden md:flex items-center gap-6">
-              <Link href="/dashboard" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Dashboard</Link>
-              <Link href="/competitions" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Competitions</Link>
-              <Link href="/build-squad" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Build Squad</Link>
-              <Link href="/leaderboard" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Leaderboard</Link>
-              <Link href="/entries" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">My Entries</Link>
-              <Link href="/settings" className="text-sm font-medium text-[var(--color-text-primary)] font-semibold">Settings</Link>
-            </nav>
-
-            <div className="flex items-center gap-3">
-              <ThemeToggleCompact />
-              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--color-accent-muted)] text-[var(--color-accent)] text-xs font-medium">
-                DEMO MODE
-              </div>
-              <AccountNav />
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="pt-8 pb-16">
+      <main className="py-6 sm:pt-8 sm:pb-16">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-8">
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--color-text-primary)] mb-2">Settings</h1>
-            <p className="text-[var(--color-text-secondary)]">Manage your account, preferences, and demo data</p>
+          <div className="mb-6 sm:mb-8">
+            <h1 className="page-title">Settings</h1>
+            <p className="page-subtitle">Manage your account, preferences, and demo data</p>
           </div>
 
           {/* Demo Notice */}
@@ -156,14 +105,14 @@ export default function SettingsPage() {
             </div>
           )}
 
-          <div className="space-y-8">
+          <div className="space-y-6 sm:space-y-8">
             {/* Profile Section */}
-            <section className="card-glass p-6">
-              <h2 className="text-xl font-semibold text-[var(--color-text-primary)] mb-6 flex items-center gap-2">
-                <svg className="w-6 h-6 text-[var(--color-accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+            <section className="card-glass p-4 sm:p-6">
+              <h2 className="section-title mb-5 flex items-center gap-2 sm:mb-6">
+                <svg className="h-5 w-5 shrink-0 text-[var(--color-accent)] sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
                 Profile
               </h2>
-              <div className="grid sm:grid-cols-2 gap-6">
+              <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
                 <div className="space-y-1.5">
                   <label className="label">Display Name</label>
                   <input
@@ -265,59 +214,59 @@ export default function SettingsPage() {
             </section>
 
             {/* Data Management Section */}
-            <section className="card-glass p-6 border-[var(--color-negative)]">
-              <h2 className="text-xl font-semibold text-[var(--color-text-primary)] mb-6 flex items-center gap-2">
-                <svg className="w-6 h-6 text-[var(--color-negative)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+            <section className="card-glass border-[var(--color-negative)] p-4 sm:p-6">
+              <h2 className="section-title mb-5 flex items-center gap-2 sm:mb-6">
+                <svg className="h-5 w-5 shrink-0 text-[var(--color-negative)] sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                 Data Management (Demo)
               </h2>
               <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-[var(--color-bg-secondary)]">
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
+                <div className="rounded-xl bg-[var(--color-bg-secondary)] p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
                       <h3 className="font-medium text-[var(--color-text-primary)]">Clear Demo Data</h3>
-                      <p className="text-sm text-[var(--color-text-tertiary)]">Remove all locally stored demo data (squad, settings, entries)</p>
+                      <p className="mt-0.5 text-sm leading-relaxed text-[var(--color-text-tertiary)]">Remove all locally stored demo data (squad, settings, entries)</p>
                     </div>
                     <button
                       onClick={handleClearData}
-                      className="btn-destructive btn-sm"
+                      className="btn-destructive btn-sm w-full shrink-0 sm:w-auto"
                     >
                       Clear All Data
                     </button>
                   </div>
                 </div>
-                <div className="text-sm text-[var(--color-text-muted)]">
-                  <p>All demo data is stored locally in your browser's localStorage. No data is sent to any server.</p>
+                <div className="text-sm leading-relaxed text-[var(--color-text-muted)]">
+                  <p>All demo data is stored locally in your browser&apos;s localStorage. No data is sent to any server.</p>
                   <p className="mt-1">Clearing data will reset your squad, settings, and entries to defaults.</p>
                 </div>
               </div>
             </section>
 
             {/* About Section */}
-            <section className="card-glass p-6">
-              <h2 className="text-xl font-semibold text-[var(--color-text-primary)] mb-6 flex items-center gap-2">
-                <svg className="w-6 h-6 text-[var(--color-accent)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+            <section className="card-glass p-4 sm:p-6">
+              <h2 className="section-title mb-5 flex items-center gap-2 sm:mb-6">
+                <svg className="h-5 w-5 shrink-0 text-[var(--color-accent)] sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                 About
               </h2>
-              <div className="space-y-4 text-[var(--color-text-secondary)]">
-                <div className="flex justify-between">
+              <div className="space-y-3.5 text-sm text-[var(--color-text-secondary)] sm:space-y-4 sm:text-base">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span>Application</span>
                   <span className="font-mono text-[var(--color-text-primary)]">Crypto Fantasy League</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span>Version</span>
                   <span className="font-mono text-[var(--color-text-primary)]">0.1.0 (Demo)</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span>Network</span>
                   <span className="font-mono text-[var(--color-text-primary)]">Base Sepolia (Testnet)</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span>Demo Mode</span>
                   <span className={cn('font-mono', isDemoMode() ? 'text-[var(--color-warning)]' : 'text-[var(--color-text-primary)]')}>
                     {isDemoMode() ? 'Enabled' : 'Disabled'}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <span>Data Storage</span>
                   <span className="font-mono text-[var(--color-text-primary)]">Local Browser Only</span>
                 </div>

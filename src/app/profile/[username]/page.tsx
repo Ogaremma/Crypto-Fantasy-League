@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { AccountNav } from '@/components/account-nav';
-import { ThemeToggleCompact } from '@/components/theme-toggle';
+import { AppHeader } from '@/components/app-header';
 import { getPublicProfile } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 
@@ -49,24 +48,24 @@ export default async function PublicProfilePage({
   return (
     <ProfileShell>
       <section className="overflow-hidden rounded-3xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]">
-        <div className="h-28 bg-gradient-to-r from-[var(--color-accent)] via-[var(--color-accent)]/60 to-transparent opacity-80" />
-        <div className="px-6 pb-6">
-          <div className="-mt-10 flex flex-wrap items-end justify-between gap-4">
-            <div className="flex items-end gap-4">
-              <div className="flex h-20 w-20 items-center justify-center rounded-2xl border-4 border-[var(--color-bg-secondary)] bg-[var(--color-bg-primary)] text-2xl font-bold">
+        <div className="h-24 bg-gradient-to-r from-[var(--color-accent)] via-[var(--color-accent)]/60 to-transparent opacity-80 sm:h-28" />
+        <div className="px-4 pb-5 sm:px-6 sm:pb-6">
+          <div className="-mt-9 flex flex-col gap-3 sm:-mt-10 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4">
+            <div className="flex min-w-0 items-end gap-3.5 sm:gap-4">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-4 border-[var(--color-bg-secondary)] bg-[var(--color-bg-primary)] text-xl font-bold sm:h-20 sm:w-20 sm:text-2xl">
                 {initials || '?'}
               </div>
-              <div className="pb-1">
-                <h1 className="text-2xl font-semibold tracking-tight">
+              <div className="min-w-0 pb-0.5 sm:pb-1">
+                <h1 className="break-words text-xl font-semibold leading-tight tracking-tight sm:text-2xl">
                   {profile.display_name || profile.username}
                 </h1>
-                <p className="text-sm text-[var(--color-text-tertiary)]">@{profile.username}</p>
+                <p className="break-all text-sm text-[var(--color-text-tertiary)]">@{profile.username}</p>
               </div>
             </div>
-            <span className="badge-neutral">Member since {formatDate(profile.created_at)}</span>
+            <span className="badge-neutral self-start sm:self-auto">Member since {formatDate(profile.created_at)}</span>
           </div>
 
-          <dl className="mt-8 grid gap-4 sm:grid-cols-3">
+          <dl className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3 sm:gap-4">
             <Stat label="Competitions entered" value={profile.competitions_entered} />
             <Stat label="Competitions won" value={profile.competitions_won} />
             <Stat
@@ -81,7 +80,7 @@ export default async function PublicProfilePage({
         </div>
       </section>
 
-      <p className="mt-4 text-xs text-[var(--color-text-muted)]">
+      <p className="mt-4 text-xs leading-relaxed text-[var(--color-text-muted)]">
         Public profiles never expose email addresses or private account details.
       </p>
     </ProfileShell>
@@ -91,21 +90,8 @@ export default async function PublicProfilePage({
 function ProfileShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)]">
-      <header className="sticky top-0 z-40 glass border-b border-[var(--color-border)]">
-        <div className="container-main flex h-16 items-center justify-between">
-          <Link href="/" className="flex items-center gap-3">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-accent)] text-sm font-bold text-[var(--color-bg-primary)]">
-              C
-            </span>
-            <span className="font-bold tracking-tight">Crypto Fantasy League</span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <ThemeToggleCompact />
-            <AccountNav compact />
-          </div>
-        </div>
-      </header>
-      <main className="container-main max-w-3xl py-10">{children}</main>
+      <AppHeader compactAccount />
+      <main className="container-main max-w-3xl py-6 sm:py-10">{children}</main>
     </div>
   );
 }

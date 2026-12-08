@@ -13,9 +13,9 @@ export function AdminPageHeader({
 }) {
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div>
+      <div className="min-w-0">
         <p className="section-label">{eyebrow}</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{title}</h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--color-text-tertiary)]">
           {description}
         </p>

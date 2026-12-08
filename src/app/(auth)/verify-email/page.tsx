@@ -4,7 +4,7 @@ import { VerifyEmailForm } from '@/components/auth/verify-email-form';
 
 export const metadata: Metadata = {
   title: 'Verify your email | Crypto Fantasy League',
-  description: 'Confirm your email address to finish creating your account.',
+  description: 'Enter the 6-digit verification code sent to your email address to activate your account.',
 };
 
 export default async function VerifyEmailPage({
@@ -15,13 +15,9 @@ export default async function VerifyEmailPage({
   const sp = await searchParams;
   return (
     <AuthShell
-      title="Check your inbox"
-      subtitle="We sent a confirmation link to your email address. Confirm it to activate your account."
+      title="Verify your email"
+      subtitle="We sent a 6-digit verification code to your email address. Enter it below to confirm your account."
     >
-      <div className="mb-6 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 text-sm leading-relaxed text-[var(--color-text-secondary)]">
-        The link expires after a short period. Check your spam folder if you do not see it within a
-        few minutes.
-      </div>
       <VerifyEmailForm email={sp.email} />
     </AuthShell>
   );

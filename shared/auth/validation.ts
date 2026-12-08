@@ -5,6 +5,7 @@ export const USERNAME_MAX_LENGTH = 20;
 export const DISPLAY_NAME_MIN_LENGTH = 2;
 export const DISPLAY_NAME_MAX_LENGTH = 40;
 export const PASSWORD_MIN_LENGTH = 8;
+export const EMAIL_OTP_LENGTH = 6;
 
 const RESERVED_USERNAMES = new Set([
   'admin',
@@ -89,6 +90,27 @@ export const emailSchema = z
   .toLowerCase()
   .email('Enter a valid email address.')
   .max(254, 'Email address is too long.');
+
+export const emailOtpSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, `Enter the ${EMAIL_OTP_LENGTH}-digit verification code.`);
+
+/**
+ * Masks an email address for UI display while keeping the domain readable
+ * (e.g. `alex.morgan@example.com` -> `al***n@example.com`).
+ */
+export function maskEmailAddress(email: string | null | undefined): string {
+  if (!email) return '';
+  const trimmed = email.trim().toLowerCase();
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0 || atIndex === trimmed.length - 1) return '';
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  if (local.length <= 1) return `*@${domain}`;
+  if (local.length <= 3) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+}
 
 export const passwordSchema = z
   .string()
@@ -177,8 +199,11 @@ export function validateSignUpInput(input: SignUpInput) {
     fieldErrors.confirmPassword = 'Passwords do not match.';
   }
 
+  const success = Object.keys(fieldErrors).length === 0 && result.success;
+
   return {
-    success: Object.keys(fieldErrors).length === 0,
+    success,
     fieldErrors,
+    data: success ? result.data : undefined,
   };
 }

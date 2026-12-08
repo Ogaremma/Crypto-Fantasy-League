@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { DEMO_COMPETITIONS, DEMO_COINS, formatUSDC, formatPercentage } from '@/lib/demo-fixtures';
 import { ThemeToggleCompact } from '@/components/theme-toggle';
-import { AccountNav } from '@/components/account-nav';
+import { AppHeader } from '@/components/app-header';
 import { cn } from '@/lib/utils';
 
 export default function EntriesPage() {
@@ -82,31 +82,12 @@ export default function EntriesPage() {
   if (!isHydrated) {
     return (
       <div className="min-h-screen bg-[var(--color-bg-primary)]">
-        <header className="sticky top-0 z-50 glass border-b border-[var(--color-border)]">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="flex h-16 items-center justify-between">
-              <Link href="/" className="flex items-center gap-3" aria-label="Crypto Fantasy League Home">
-                <svg className="h-9 w-9" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                  <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M16 8L22 14V22L16 28L10 22V14L16 8Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>
-                  <path d="M16 14V22" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M10 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                  <path d="M22 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                </svg>
-                <span className="font-bold text-xl tracking-tight">Crypto Fantasy League</span>
-              </Link>
-              <div className="flex items-center gap-3">
-                <ThemeToggleCompact />
-                <AccountNav />
-              </div>
-            </div>
-          </div>
-        </header>
-        <main className="flex-1 flex items-center justify-center">
-          <div className="animate-pulse space-y-4 w-96">
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl"></div>
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl w-3/4"></div>
-            <div className="h-8 bg-[var(--color-bg-tertiary)] rounded-xl w-1/2"></div>
+        <AppHeader active="entries" />
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="w-full max-w-sm animate-pulse space-y-4">
+            <div className="h-8 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
+            <div className="h-8 w-3/4 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
+            <div className="h-8 w-1/2 rounded-xl bg-[var(--color-bg-tertiary)]"></div>
           </div>
         </main>
       </div>
@@ -115,52 +96,21 @@ export default function EntriesPage() {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
-      <header className="sticky top-0 z-50 glass border-b border-[var(--color-border)]">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <Link href="/" className="flex items-center gap-3" aria-label="Crypto Fantasy League Home">
-              <svg className="h-9 w-9" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2"/>
-                <path d="M16 8L22 14V22L16 28L10 22V14L16 8Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"/>
-                <path d="M16 14V22" stroke="currentColor" strokeWidth="2"/>
-                <path d="M10 14L16 22" stroke="currentColor" strokeWidth="2"/>
-                <path d="M22 14L16 22" stroke="currentColor" strokeWidth="2"/>
-              </svg>
-              <span className="font-bold text-xl tracking-tight">Crypto Fantasy League</span>
-            </Link>
+      <AppHeader active="entries" showDemoBadge />
 
-            <nav className="hidden md:flex items-center gap-6">
-              <Link href="/dashboard" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Dashboard</Link>
-              <Link href="/competitions" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Competitions</Link>
-              <Link href="/build-squad" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Build Squad</Link>
-              <Link href="/leaderboard" className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">Leaderboard</Link>
-              <Link href="/entries" className="text-sm font-medium text-[var(--color-text-primary)] font-semibold">My Entries</Link>
-            </nav>
-
-            <div className="flex items-center gap-3">
-              <ThemeToggleCompact />
-              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--color-accent-muted)] text-[var(--color-accent)] text-xs font-medium">
-                DEMO MODE
-              </div>
-              <AccountNav />
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="pt-8 pb-16">
+      <main className="py-6 sm:pt-8 sm:pb-16">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-8">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+          <div className="mb-6 sm:mb-8">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--color-text-primary)] mb-1">My Entries</h1>
-                <p className="text-[var(--color-text-secondary)]">Track your competition entries and results</p>
+                <h1 className="page-title mb-1">My Entries</h1>
+                <p className="page-subtitle mt-1">Track your competition entries and results</p>
               </div>
               <div className="flex items-center gap-3">
-                <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--color-accent-muted)] text-[var(--color-accent)] text-xs font-medium">
+                <div className="hidden items-center gap-2 rounded-xl bg-[var(--color-accent-muted)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] sm:flex">
                   DEMO MODE
                 </div>
-                <Link href="/build-squad" className="btn-primary hidden sm:inline-flex">Build Squad</Link>
+                <Link href="/build-squad" className="btn-primary w-full sm:w-auto">Build Squad</Link>
               </div>
             </div>
           </div>
@@ -275,15 +225,15 @@ export default function EntriesPage() {
 function EntryCard({ entry, savedSquad }: { entry: any; savedSquad: any }) {
   return (
     <div className={cn(
-      'card-glass p-6 transition-all duration-300',
+      'card-glass p-4 transition-all duration-300 sm:p-6',
       entry.status === 'pending' && 'ring-2 ring-[var(--color-warning)]',
       entry.isCurrentUser && 'ring-2 ring-[var(--color-positive)]'
     )}>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-3">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <div className="flex items-center gap-2.5">
             <span className={cn(
-              'px-3 py-1 rounded-full text-xs font-semibold',
+              'rounded-full px-3 py-1 text-xs font-semibold',
               entry.status === 'confirmed' && 'bg-[var(--color-positive-bg)] text-[var(--color-positive)]',
               entry.status === 'pending' && 'bg-[var(--color-warning-bg)] text-[var(--color-warning)]',
               entry.status === 'failed' && 'bg-[var(--color-negative-bg)] text-[var(--color-negative)]',
@@ -293,27 +243,27 @@ function EntryCard({ entry, savedSquad }: { entry: any; savedSquad: any }) {
             </span>
             {entry.isCurrentUser && <span className="badge-success text-xs">YOU</span>}
           </div>
-          <div>
-            <h3 className="font-semibold text-[var(--color-text-primary)]">{entry.competitionName}</h3>
+          <div className="min-w-0">
+            <h3 className="break-words font-semibold text-[var(--color-text-primary)]">{entry.competitionName}</h3>
             <p className="text-sm text-[var(--color-text-tertiary)]">
               {entry.competition.frequency === 'daily' ? 'Daily' : 'Weekly'} • {entry.competition.frequency === 'daily' ? '24h' : '7d'} • {formatUSDC(entry.entryFee)} USDC
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-4 sm:ml-auto">
-          <div className="text-right">
+        <div className="flex items-center justify-between gap-4 sm:ml-auto sm:justify-end">
+          <div className="sm:text-right">
             <div className="font-mono text-[var(--color-text-primary)]">{formatUSDC(entry.entryFee)} USDC</div>
             <div className="text-xs text-[var(--color-text-tertiary)]">Entry Fee</div>
           </div>
           {entry.status === 'pending' && (
-            <Link href={`/competitions/${entry.competitionId}`} className="btn-primary btn-sm">
+            <Link href={`/competitions/${entry.competitionId}`} className="btn-primary btn-sm shrink-0">
               Complete Entry
             </Link>
           )}
         </div>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div className="p-3 rounded-xl bg-[var(--color-bg-secondary)]">
           <div className="text-xs text-[var(--color-text-tertiary)]">Squad FP</div>
           <div className="font-mono text-[var(--color-text-primary)]">{savedSquad?.totalFP || 0} / 700 FP</div>
@@ -345,11 +295,11 @@ function EntryCard({ entry, savedSquad }: { entry: any; savedSquad: any }) {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--color-border)]">
-        <div className="flex items-center gap-3 text-sm text-[var(--color-text-tertiary)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] pt-4">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--color-text-tertiary)] sm:gap-3 sm:text-sm">
           <span>Entered: {entry.enteredAt.toLocaleDateString()} at {entry.enteredAt.toLocaleTimeString()}</span>
           {entry.txHash && (
-            <span className="font-mono text-xs bg-[var(--color-bg-tertiary)] px-2 py-1 rounded">{entry.txHash}</span>
+            <span className="break-all rounded bg-[var(--color-bg-tertiary)] px-2 py-1 font-mono text-xs">{entry.txHash}</span>
           )}
         </div>
         <div className="flex items-center gap-2">

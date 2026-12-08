@@ -18,7 +18,7 @@ export function AdminNav() {
   const pathname = usePathname();
 
   return (
-    <nav className="flex gap-1 overflow-x-auto pb-1" aria-label="Admin sections">
+    <nav className="scrollbar-hide flex gap-1 overflow-x-auto pb-1" aria-label="Admin sections">
       {LINKS.map((link) => {
         const active = link.exact ? pathname === link.href : pathname.startsWith(link.href);
         return (

@@ -13,10 +13,10 @@ export default async function AdminOverviewPage() {
   return (
     <div className="space-y-8">
       <section>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--color-text-muted)]">
+        <p className="section-label">
           Administration
         </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Operations overview</h1>
+        <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">Operations overview</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--color-text-tertiary)]">
           Signed in as {profile?.display_name || profile?.username || 'an administrator'} (
           {roleLabel(profile?.role)}). This area is server-protected and not indexed.
