@@ -3,6 +3,7 @@ import 'server-only';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
+import { redactBlindDraftEntries } from '@/lib/competitions/lifecycle';
 
 export type CompetitionRow = {
   id: string;
@@ -29,11 +30,12 @@ export type CompetitionRow = {
 export type CompetitionEntryRow = {
   id: string;
   user_id: string;
-  squad_id: string;
+  squad_id: string | null;
   status: 'pending'|'confirmed'|'failed'|'refunded';
   created_at: string;
   username: string | null;
   squad_name: string | null;
+  selectionHidden?: boolean;
 };
 
 export type CompetitionListResult = { configured: boolean; competitions: CompetitionRow[]; error: string | null };
@@ -74,29 +76,47 @@ export async function getPublicCompetitionById(id: string): Promise<{ configured
   }
 }
 
-export async function listCompetitionEntries(competitionId: string): Promise<{ entries: CompetitionEntryRow[]; error: string | null }> {
+export async function listCompetitionEntries(
+  competitionId: string,
+  viewerUserId: string | null = null
+): Promise<{ entries: CompetitionEntryRow[]; error: string | null }> {
   if (!isSupabaseConfigured()) return { entries: [], error: 'Supabase is not configured.' };
   try {
     const supabase = getSupabaseServiceClient();
-    const { data, error } = await supabase
-      .from('entries')
-      .select('id,user_id,squad_id,status,created_at,profiles!entries_user_id_fkey(username),squads!entries_squad_id_fkey(name)')
-      .eq('competition_id', competitionId)
-      .in('status', ['pending', 'confirmed'])
-      .order('created_at', { ascending: true })
-      .limit(500);
+    const [{ data: comp }, { data, error }] = await Promise.all([
+      supabase
+        .from('competitions')
+        .select('status,competition_starts_at')
+        .eq('id', competitionId)
+        .maybeSingle(),
+      supabase
+        .from('entries')
+        .select('id,user_id,squad_id,status,created_at,profiles!entries_user_id_fkey(username),squads!entries_squad_id_fkey(name)')
+        .eq('competition_id', competitionId)
+        .in('status', ['pending', 'confirmed'])
+        .order('created_at', { ascending: true })
+        .limit(500),
+    ]);
     if (error) return { entries: [], error: `Failed to load entries: ${error.message}` };
     const rows = (data ?? []) as any[];
+    const mapped: CompetitionEntryRow[] = rows.map((r) => ({
+      id: r.id,
+      user_id: r.user_id,
+      squad_id: r.squad_id,
+      status: r.status,
+      created_at: r.created_at,
+      username: Array.isArray(r.profiles) ? r.profiles[0]?.username ?? null : r.profiles?.username ?? null,
+      squad_name: Array.isArray(r.squads) ? r.squads[0]?.name ?? null : r.squads?.name ?? null,
+    }));
+
+    const redacted = redactBlindDraftEntries(mapped, {
+      competitionStatus: comp?.status ?? 'upcoming',
+      competitionStartsAt: comp?.competition_starts_at ?? null,
+      viewerUserId,
+    });
+
     return {
-      entries: rows.map((r) => ({
-        id: r.id,
-        user_id: r.user_id,
-        squad_id: r.squad_id,
-        status: r.status,
-        created_at: r.created_at,
-        username: Array.isArray(r.profiles) ? r.profiles[0]?.username ?? null : r.profiles?.username ?? null,
-        squad_name: Array.isArray(r.squads) ? r.squads[0]?.name ?? null : r.squads?.name ?? null,
-      })),
+      entries: redacted,
       error: null,
     };
   } catch (err) {

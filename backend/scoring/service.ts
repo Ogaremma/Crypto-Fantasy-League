@@ -1,17 +1,22 @@
 import 'server-only';
 
 import { getSupabaseServiceClient } from '@backend/supabase/server';
-import { scoreSquad, SCORING_FORMULA_VERSION, type PriceSnapshotInput } from '@/lib/scoring';
+import {
+  resolveScoringFormulaVersion,
+  scoreSquad,
+  type PriceSnapshotInput,
+} from '@/lib/scoring';
 
 type CompetitionRow = {
   id: string;
   status: string;
   competition_starts_at: string;
   competition_ends_at: string;
+  scoring_version?: string | null;
 };
 
 type EntryRow = { id: string; user_id: string; squad_id: string; competition_id: string; status: string };
-type SquadCoinRow = { coin_id: string; is_captain: boolean; coins?: { symbol: string } | { symbol: string }[] | null };
+type SquadCoinRow = { coin_id: string; is_captain: boolean; role?: 'starter' | 'substitute' | null; coins?: { symbol: string } | { symbol: string }[] | null };
 type SnapshotRow = {
   id: string;
   coin_id: string;
@@ -108,10 +113,13 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
 
   const { data: comp, error: compErr } = await supabase
     .from('competitions')
-    .select('id,status,competition_starts_at,competition_ends_at')
+    .select('id,status,competition_starts_at,competition_ends_at,scoring_version' as any)
     .eq('id', competitionId)
     .single<CompetitionRow>();
   if (compErr || !comp) throw new Error(`Competition not found: ${compErr?.message ?? competitionId}`);
+
+  // Always respect the competition's stored scoring_version (defaults to pct_change_v1).
+  const scoringVersion = resolveScoringFormulaVersion(comp.scoring_version);
 
   const now = Date.now();
   const endsAt = Date.parse(comp.competition_ends_at);
@@ -152,7 +160,7 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
           p_idempotency_key: `competition_score:${competitionId}:${entry.user_id}`,
           p_competition_id: competitionId,
           p_competition_score_id: existing.id,
-          p_metadata: { scoringVersion: SCORING_FORMULA_VERSION, entryId: entry.id, repaired: true },
+          p_metadata: { scoringVersion, entryId: entry.id, repaired: true },
           p_created_by: null,
         });
         if (walletErr) throw new Error(`Existing score found but wallet credit could not be applied: ${walletErr.message}`);
@@ -173,7 +181,7 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
 
       const { data: squadCoins, error: scErr } = await supabase
         .from('squad_coins')
-        .select('coin_id,is_captain,coins(symbol)')
+        .select('coin_id,is_captain,role,coins(symbol)' as any)
         .eq('squad_id', entry.squad_id)
         .returns<SquadCoinRow[]>();
       if (scErr) throw new Error(`Failed to load squad coins: ${scErr.message}`);
@@ -222,8 +230,14 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
       }
 
       const scored = scoreSquad({
-        coins: squadCoins.map((c) => ({ coinId: c.coin_id, symbol: symbolOf(c), isCaptain: c.is_captain === true })),
+        coins: squadCoins.map((c) => ({
+          coinId: c.coin_id,
+          symbol: symbolOf(c),
+          isCaptain: c.is_captain === true,
+          role: c.role === 'substitute' ? 'substitute' : 'starter',
+        })),
         snapshots,
+        scoringVersion,
       });
 
       const { data: scoreRow, error: scoreErr } = await supabase
@@ -234,7 +248,7 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
           squad_id: entry.squad_id,
           entry_id: entry.id,
           total_score: scored.totalPoints,
-          scoring_version: SCORING_FORMULA_VERSION,
+          scoring_version: scoringVersion,
           scored_at: new Date().toISOString(),
           metadata: { source: 'server-scoring-service', coinCount: squadCoins.length },
         })
@@ -270,7 +284,7 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
         p_idempotency_key: `competition_score:${competitionId}:${entry.user_id}`,
         p_competition_id: competitionId,
         p_competition_score_id: scoreRow.id,
-        p_metadata: { scoringVersion: SCORING_FORMULA_VERSION, entryId: entry.id },
+        p_metadata: { scoringVersion, entryId: entry.id },
         p_created_by: null,
       });
       if (walletErr) throw new Error(`Failed to apply points ledger entry: ${walletErr.message}`);

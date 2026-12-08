@@ -1,8 +1,16 @@
 export const SCORING_FORMULA_VERSION = 'pct_change_v1' as const;
+export const SUPPORTED_SCORING_VERSIONS = ['pct_change_v1', 'winsorized_mean_v2'] as const;
 export const DEFAULT_POINTS_PER_PERCENT = 1;
 export const DEFAULT_CAPTAIN_MULTIPLIER = 2;
+export const WINSORIZED_MIN_RETURN_PCT = -50;
+export const WINSORIZED_MAX_RETURN_PCT = 100;
 
-export type ScoringFormulaVersion = typeof SCORING_FORMULA_VERSION;
+export type ScoringFormulaVersion = (typeof SUPPORTED_SCORING_VERSIONS)[number];
+
+export function resolveScoringFormulaVersion(value: string | null | undefined): ScoringFormulaVersion {
+  if (value === 'winsorized_mean_v2') return 'winsorized_mean_v2';
+  return SCORING_FORMULA_VERSION;
+}
 
 export interface PriceSnapshotInput {
   coinId: string;
@@ -19,12 +27,15 @@ export interface SquadScoreInputCoin {
   coinId: string;
   symbol?: string;
   isCaptain: boolean;
+  /** Defaults to 'starter'. Substitutes are reserves and score 0 points. */
+  role?: 'starter' | 'substitute';
 }
 
 export interface CoinScoreBreakdown {
   coinId: string;
   symbol?: string;
   isCaptain: boolean;
+  role: 'starter' | 'substitute';
   startPriceUsd: number;
   endPriceUsd: number;
   startCapturedAt: string;
@@ -99,11 +110,15 @@ export function scoreCoinPerformance(input: {
   coinId: string;
   symbol?: string;
   isCaptain: boolean;
+  role?: 'starter' | 'substitute';
   start: PriceSnapshotInput;
   end: PriceSnapshotInput;
   pointsPerPercent?: number;
   captainMultiplier?: number;
+  scoringVersion?: ScoringFormulaVersion;
 }): CoinScoreBreakdown {
+  const role = input.role ?? 'starter';
+  const scoringVersion = input.scoringVersion ?? SCORING_FORMULA_VERSION;
   const pointsPerPercent = input.pointsPerPercent ?? DEFAULT_POINTS_PER_PERCENT;
   const captainMultiplier = input.captainMultiplier ?? DEFAULT_CAPTAIN_MULTIPLIER;
   if (!Number.isFinite(pointsPerPercent)) {
@@ -111,6 +126,9 @@ export function scoreCoinPerformance(input: {
   }
   if (!Number.isFinite(captainMultiplier) || captainMultiplier < 1) {
     throw new ScoringError('INVALID_CONFIG', 'captainMultiplier must be >= 1');
+  }
+  if (role === 'substitute' && input.isCaptain) {
+    throw new ScoringError('INVALID_CONFIG', 'Substitute character cannot be captain');
   }
 
   const { start, end } = input;
@@ -138,15 +156,21 @@ export function scoreCoinPerformance(input: {
   assertFinitePositive(start.priceUsd, 'start.priceUsd');
   assertFinitePositive(end.priceUsd, 'end.priceUsd');
 
-  const pctChange = calculatePercentageChange(start.priceUsd, end.priceUsd);
-  const basePoints = roundPoints(pctChange * pointsPerPercent);
-  const multiplier = input.isCaptain ? captainMultiplier : 1;
-  const points = roundPoints(basePoints * multiplier);
+  const rawPctChange = calculatePercentageChange(start.priceUsd, end.priceUsd);
+  const effectivePctChange =
+    scoringVersion === 'winsorized_mean_v2'
+      ? Math.min(WINSORIZED_MAX_RETURN_PCT, Math.max(WINSORIZED_MIN_RETURN_PCT, rawPctChange))
+      : rawPctChange;
+  const basePoints = roundPoints(effectivePctChange * pointsPerPercent);
+  // Only starting characters score; substitutes are reserves (0 points).
+  const multiplier = role === 'substitute' ? 0 : input.isCaptain ? captainMultiplier : 1;
+  const points = role === 'substitute' ? 0 : roundPoints(basePoints * multiplier);
 
   return {
     coinId: input.coinId,
     symbol: input.symbol,
     isCaptain: input.isCaptain,
+    role,
     startPriceUsd: start.priceUsd,
     endPriceUsd: end.priceUsd,
     startCapturedAt: start.capturedAt,
@@ -154,11 +178,11 @@ export function scoreCoinPerformance(input: {
     source: end.source || start.source,
     startSnapshotId: start.snapshotId,
     endSnapshotId: end.snapshotId,
-    pctChange: roundPoints(pctChange),
+    pctChange: roundPoints(rawPctChange),
     basePoints,
     multiplier,
     points,
-    scoringVersion: SCORING_FORMULA_VERSION,
+    scoringVersion,
   };
 }
 
@@ -167,7 +191,9 @@ export function scoreSquad(input: {
   snapshots: PriceSnapshotInput[];
   pointsPerPercent?: number;
   captainMultiplier?: number;
+  scoringVersion?: ScoringFormulaVersion;
 }): SquadScoreResult {
+  const scoringVersion = input.scoringVersion ?? SCORING_FORMULA_VERSION;
   const snapshotsByKey = new Map<string, PriceSnapshotInput>();
   for (const s of input.snapshots) {
     snapshotsByKey.set(`${s.coinId}:${s.snapshotType}`, s);
@@ -185,14 +211,23 @@ export function scoreSquad(input: {
         coinId: coin.coinId,
         symbol: coin.symbol,
         isCaptain: coin.isCaptain,
+        role: coin.role ?? 'starter',
         start,
         end,
         pointsPerPercent: input.pointsPerPercent,
         captainMultiplier: input.captainMultiplier,
+        scoringVersion,
       })
     );
   }
 
+  if (scoringVersion === 'winsorized_mean_v2') {
+    const totalWeight = breakdown.reduce((sum, b) => sum + b.multiplier, 0);
+    const weightedSum = breakdown.reduce((sum, b) => sum + b.points, 0);
+    const totalPoints = totalWeight > 0 ? roundPoints(weightedSum / totalWeight) : 0;
+    return { totalPoints, breakdown, scoringVersion };
+  }
+
   const totalPoints = roundPoints(breakdown.reduce((sum, b) => sum + b.points, 0));
-  return { totalPoints, breakdown, scoringVersion: SCORING_FORMULA_VERSION };
+  return { totalPoints, breakdown, scoringVersion };
 }

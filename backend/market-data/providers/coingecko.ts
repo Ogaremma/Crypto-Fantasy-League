@@ -139,6 +139,18 @@ function sortToCg(sort: MarketCatalogueQuery['sort']): string {
   }
 }
 
+function categoryToCgSlug(category?: string): string | undefined {
+  if (!category) return undefined;
+  switch (category.trim().toLowerCase()) {
+    case 'l1': return 'layer-1';
+    case 'l2': return 'layer-2';
+    case 'defi': return 'decentralized-finance-defi';
+    case 'gaming': return 'gaming';
+    case 'rwa': return 'real-world-assets-rwa';
+    default: return category.trim().toLowerCase();
+  }
+}
+
 export class CoinGeckoMarketDataProvider implements MarketDataProvider {
   readonly id = PROVIDER;
 
@@ -159,6 +171,7 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
       return { assets, page, perPage, hasMore: start + perPage < ids.length, fetchedAt, provider: PROVIDER };
     }
 
+    const cgCategory = categoryToCgSlug(query.category);
     const raw = await fetchJson<CGMarket[]>('/coins/markets', {
       vs_currency: 'usd',
       order: sortToCg(query.sort),
@@ -167,8 +180,12 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
       sparkline: 'false',
       price_change_percentage: '24h',
       locale: 'en',
+      category: cgCategory,
     });
-    let assets = (raw ?? []).map(validAsset).filter((a): a is MarketAsset => !!a);
+    let assets = (raw ?? [])
+      .map(validAsset)
+      .filter((a): a is MarketAsset => !!a)
+      .map((a) => (query.category ? { ...a, category: query.category } : a));
 
     if (query.sort === 'change_desc') assets = assets.sort((a, b) => (b.change24hPct ?? -Infinity) - (a.change24hPct ?? -Infinity));
     if (query.sort === 'change_asc') assets = assets.sort((a, b) => (a.change24hPct ?? Infinity) - (b.change24hPct ?? Infinity));

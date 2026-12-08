@@ -26,10 +26,13 @@ export interface Squad {
   updatedAt: Date;
 }
 
+export type SquadCoinRole = 'starter' | 'substitute';
+
 export interface SquadCoin {
   coinId: string;
   category: CoinCategory;
   isCaptain: boolean;
+  role?: SquadCoinRole;
   fpPriceSnapshot?: number;
 }
 

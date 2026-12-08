@@ -68,7 +68,7 @@ export default function CompetitionDetailClient({
   const isUpcoming = competition.status === 'upcoming';
   const isCompleted = competition.status === 'completed' || competition.status === 'settled';
   const entryFee = BigInt(competition.entry_fee || '0');
-  const myEntryCoins = (myEntry?.squad?.coins ?? []) as Array<{ coinId: string; symbol: string; category: string; isCaptain: boolean; fpPriceSnapshot: number }>;
+  const myEntryCoins = (myEntry?.squad?.coins ?? []) as Array<{ coinId: string; symbol: string; category: string; isCaptain: boolean; role?: 'starter' | 'substitute'; fpPriceSnapshot: number }>;
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -125,6 +125,7 @@ export default function CompetitionDetailClient({
                         <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">{pick.symbol}</div>
                         <div className="mt-1 text-[10px] text-[var(--color-text-tertiary)]">{pick.fpPriceSnapshot} FP</div>
                         {pick.isCaptain && <div className="mt-0.5 text-[10px] font-medium text-[var(--color-warning)]">Captain</div>}
+                        {pick.role === 'substitute' && <div className="mt-0.5 text-[10px] font-medium text-[var(--color-text-tertiary)]">Reserve</div>}
                       </div>
                     ))}
                   </div>
@@ -174,7 +175,9 @@ export default function CompetitionDetailClient({
                   <div key={e.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2.5 text-sm">
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium text-[var(--color-text-primary)]">{e.username ? `@${e.username}` : 'Participant'}</div>
-                      <div className="truncate text-xs text-[var(--color-text-tertiary)]">{e.squad_name ?? 'Locked squad snapshot'}</div>
+                      <div className="truncate text-xs text-[var(--color-text-tertiary)]">
+                        {e.selectionHidden ? 'Squad hidden until competition lock (blind draft)' : (e.squad_name ?? 'Locked squad snapshot')}
+                      </div>
                     </div>
                     <span className="badge-neutral shrink-0">{e.status}</span>
                   </div>

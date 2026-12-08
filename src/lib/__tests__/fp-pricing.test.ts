@@ -12,8 +12,16 @@ describe('market-cap FP pricing', () => {
   it('assigns min FP to very small market caps and max to very large', () => {
     const small = calculateFpPrice({ assetId: 'small', marketCapUsd: 1_000_000 }, DEFAULT_FP_PRICING_CONFIG);
     const huge = calculateFpPrice({ assetId: 'huge', marketCapUsd: 5_000_000_000_000 }, DEFAULT_FP_PRICING_CONFIG);
-    expect(small.fpPrice).toBe(1);
-    expect(huge.fpPrice).toBe(700);
+    expect(small.fpPrice).toBe(DEFAULT_FP_PRICING_CONFIG.minFp);
+    expect(huge.fpPrice).toBe(DEFAULT_FP_PRICING_CONFIG.maxFp);
+  });
+
+  it('calibrates Bitcoin initial salary around 200-250 FP', () => {
+    for (const btcMcap of [800_000_000_000, 1_300_000_000_000, 1_800_000_000_000, 2_500_000_000_000]) {
+      const r = calculateFpPrice({ assetId: 'bitcoin', marketCapUsd: btcMcap }, DEFAULT_FP_PRICING_CONFIG);
+      expect(r.fpPrice).toBeGreaterThanOrEqual(200);
+      expect(r.fpPrice).toBeLessThanOrEqual(250);
+    }
   });
 
   it('gives higher market cap a >= FP cost', () => {

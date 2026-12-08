@@ -19,6 +19,7 @@ export interface DraftSquadRecord {
     category: CoinCategory;
     fpPriceSnapshot: number;
     isCaptain: boolean;
+    role: 'starter' | 'substitute';
   }>;
 }
 
@@ -27,6 +28,7 @@ export interface DraftSquadLoadResult {
   mode: SquadCatalogueMode;
   coins: Coin[];
   draftSquad: DraftSquadRecord | null;
+  availableFp: number;
   error: string | null;
 }
 
@@ -63,6 +65,7 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
       mode: 'unavailable',
       coins: [],
       draftSquad: null,
+      availableFp: 700,
       error: 'Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and a Supabase publishable/anon key to use real squad persistence.',
     };
   }
@@ -70,7 +73,18 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
   const supabase = await getSupabaseServerClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {
-    return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, error: 'Authentication required.' };
+    return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, availableFp: 700, error: 'Authentication required.' };
+  }
+
+  // Load user's FP wallet balance if available (gracefully falls back to 700 FP starting budget).
+  let availableFp = 700;
+  const { data: fpWalletRow } = await supabase
+    .from('fp_wallets' as any)
+    .select('balance')
+    .eq('user_id', user.id)
+    .maybeSingle<{ balance?: number }>();
+  if (typeof fpWalletRow?.balance === 'number' && Number.isFinite(fpWalletRow.balance) && fpWalletRow.balance >= 0) {
+    availableFp = fpWalletRow.balance;
   }
 
   const { data: coinRows, error: coinError } = await supabase
@@ -82,7 +96,7 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
     .order('symbol');
 
   if (coinError) {
-    return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, error: `Failed to load coin catalogue: ${coinError.message}` };
+    return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, availableFp, error: `Failed to load coin catalogue: ${coinError.message}` };
   }
 
   const coins = (coinRows as CoinRow[])
@@ -101,17 +115,17 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
     .maybeSingle();
 
   if (squadError) {
-    return { configured: true, mode, coins, draftSquad: null, error: `Failed to load saved squad: ${squadError.message}` };
+    return { configured: true, mode, coins, draftSquad: null, availableFp, error: `Failed to load saved squad: ${squadError.message}` };
   }
 
   let draftSquad: DraftSquadRecord | null = null;
   if (squadRow) {
     const { data: squadCoins, error: scError } = await supabase
       .from('squad_coins')
-      .select('coin_id,category,fp_price_snapshot,is_captain')
+      .select('coin_id,category,fp_price_snapshot,is_captain,role' as any)
       .eq('squad_id', squadRow.id);
     if (scError) {
-      return { configured: true, mode, coins, draftSquad: null, error: `Failed to load saved squad coins: ${scError.message}` };
+      return { configured: true, mode, coins, draftSquad: null, availableFp, error: `Failed to load saved squad coins: ${scError.message}` };
     }
     draftSquad = {
       id: squadRow.id,
@@ -120,14 +134,15 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
       captainCoinId: squadRow.captain_coin_id,
       totalFP: squadRow.total_fp ?? 0,
       updatedAt: squadRow.updated_at,
-      coins: ((squadCoins ?? []) as Array<{coin_id:string;category:CoinCategory;fp_price_snapshot:number;is_captain:boolean}>).map((r) => ({
+      coins: ((squadCoins ?? []) as unknown as Array<{coin_id:string;category:CoinCategory;fp_price_snapshot:number;is_captain:boolean;role?:string}>).map((r) => ({
         coinId: r.coin_id,
         category: r.category as CoinCategory,
         fpPriceSnapshot: r.fp_price_snapshot,
         isCaptain: r.is_captain === true,
+        role: r.role === 'substitute' ? 'substitute' : 'starter',
       })),
     };
   }
 
-  return { configured: true, mode, coins, draftSquad, error: null };
+  return { configured: true, mode, coins, draftSquad, availableFp, error: null };
 }

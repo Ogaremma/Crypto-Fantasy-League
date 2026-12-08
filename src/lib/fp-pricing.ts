@@ -1,18 +1,25 @@
 /**
- * Deterministic, versioned market-cap -> FP pricing.
+ * Deterministic, versioned market-cap -> FP salary pricing.
+ * Uses market capitalization (never token unit price).
  * No per-coin hardcoding. Same inputs + same version => same output.
+ *
+ * Calibrated for a 700 FP starting budget so Bitcoin ($800B-$2.5T market cap)
+ * lands in the 200-250 FP range while preserving monotonicity across all caps.
  */
 
-export const FP_PRICING_VERSION = 'mcap_log_v1' as const;
+export const FP_PRICING_VERSION = 'mcap_log_v2' as const;
+export const SUPPORTED_FP_PRICING_VERSIONS = ['mcap_log_v1', 'mcap_log_v2'] as const;
 
-export type FpPricingVersion = typeof FP_PRICING_VERSION;
+export type FpPricingVersion = (typeof SUPPORTED_FP_PRICING_VERSIONS)[number];
+
+export const STARTING_BUDGET_FP = 700;
 
 export interface FpPricingConfig {
   version: FpPricingVersion;
-  minFp: number; // inclusive
-  maxFp: number; // inclusive, must be <= 700
-  // Calibration bounds in USD market cap. These are configuration inputs, not coin-specific prices.
-  // marketCap <= minMarketCapUsd => minFp (after clamp/round rules)
+  minFp: number; // inclusive, >= 1
+  maxFp: number; // inclusive, <= 700
+  // Calibration bounds in USD market cap. Configuration inputs, not coin-specific prices.
+  // marketCap <= minMarketCapUsd => minFp
   // marketCap >= maxMarketCapUsd => maxFp
   minMarketCapUsd: number;
   maxMarketCapUsd: number;
@@ -36,11 +43,13 @@ export interface FpPricingResult {
 
 export const DEFAULT_FP_PRICING_CONFIG: FpPricingConfig = {
   version: FP_PRICING_VERSION,
-  minFp: 1,
-  maxFp: 700,
-  // Conservative defaults; configurable via env/app config. Documented.
-  minMarketCapUsd: 10_000_000, // 10M
-  maxMarketCapUsd: 2_000_000_000_000, // 2T
+  minFp: 10,
+  maxFp: 250,
+  // Calibrated for 700 FP starting budget:
+  // $10M -> 10 FP, $100M -> 54 FP, $1B -> 99 FP, $10B -> 143 FP,
+  // $300B (ETH-scale) -> 209 FP, $1T-$2.5T (BTC-scale) -> 232-250 FP.
+  minMarketCapUsd: 10_000_000, // $10M
+  maxMarketCapUsd: 2_500_000_000_000, // $2.5T
 };
 
 export class FpPricingError extends Error {
@@ -52,15 +61,28 @@ export class FpPricingError extends Error {
 }
 
 function assertConfig(config: FpPricingConfig): void {
-  if (config.version !== FP_PRICING_VERSION) throw new FpPricingError('INVALID_CONFIG', 'Unsupported FP pricing version');
-  if (!Number.isInteger(config.minFp) || !Number.isInteger(config.maxFp)) throw new FpPricingError('INVALID_CONFIG', 'FP bounds must be integers');
+  if (!SUPPORTED_FP_PRICING_VERSIONS.includes(config.version)) {
+    throw new FpPricingError('INVALID_CONFIG', 'Unsupported FP pricing version');
+  }
+  if (!Number.isInteger(config.minFp) || !Number.isInteger(config.maxFp)) {
+    throw new FpPricingError('INVALID_CONFIG', 'FP bounds must be integers');
+  }
   if (config.minFp < 1) throw new FpPricingError('INVALID_CONFIG', 'minFp must be >= 1');
-  if (config.maxFp > 700) throw new FpPricingError('INVALID_CONFIG', 'maxFp must be <= 700');
+  if (config.maxFp > STARTING_BUDGET_FP) {
+    throw new FpPricingError('INVALID_CONFIG', `maxFp must be <= ${STARTING_BUDGET_FP}`);
+  }
   if (config.minFp > config.maxFp) throw new FpPricingError('INVALID_CONFIG', 'minFp must be <= maxFp');
-  if (!Number.isFinite(config.minMarketCapUsd) || !Number.isFinite(config.maxMarketCapUsd) || config.minMarketCapUsd <= 0 || config.maxMarketCapUsd <= 0) {
+  if (
+    !Number.isFinite(config.minMarketCapUsd) ||
+    !Number.isFinite(config.maxMarketCapUsd) ||
+    config.minMarketCapUsd <= 0 ||
+    config.maxMarketCapUsd <= 0
+  ) {
     throw new FpPricingError('INVALID_CONFIG', 'Market cap bounds must be positive finite numbers');
   }
-  if (config.minMarketCapUsd >= config.maxMarketCapUsd) throw new FpPricingError('INVALID_CONFIG', 'minMarketCapUsd must be < maxMarketCapUsd');
+  if (config.minMarketCapUsd >= config.maxMarketCapUsd) {
+    throw new FpPricingError('INVALID_CONFIG', 'minMarketCapUsd must be < maxMarketCapUsd');
+  }
 }
 
 export function calculateFpPrice(input: FpPricingInput, config: FpPricingConfig = DEFAULT_FP_PRICING_CONFIG): FpPricingResult {

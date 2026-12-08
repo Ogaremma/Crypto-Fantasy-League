@@ -8,6 +8,7 @@ const LINKS = [
   { href: '/admin', label: 'Overview', exact: true },
   { href: '/admin/competitions', label: 'Competitions' },
   { href: '/admin/users', label: 'Users' },
+  { href: '/admin/fp-rewards', label: 'FP rewards' },
   { href: '/admin/wallet-activity', label: 'Wallet activity' },
   { href: '/admin/financials', label: 'Financial activity' },
   { href: '/admin/audit-logs', label: 'Audit logs' },

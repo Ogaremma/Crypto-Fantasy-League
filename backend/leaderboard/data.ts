@@ -106,7 +106,7 @@ export async function loadLeaderboard(competitionId?: string): Promise<Leaderboa
   for (const b of (breakdownRes.data ?? []) as any[]) {
     const list = breakdownByScore.get(b.competition_score_id) ?? [];
     const sym = Array.isArray(b.coins) ? b.coins[0]?.symbol ?? null : b.coins?.symbol ?? null;
-    list.push({ coinId: b.coin_id, symbol: sym, points: n(b.points), pctChange: n(b.pct_change), isCaptain: b.isCaptain === true });
+    list.push({ coinId: b.coin_id, symbol: sym, points: n(b.points), pctChange: n(b.pct_change), isCaptain: b.is_captain === true });
     breakdownByScore.set(b.competition_score_id, list);
   }
   for (const [k, list] of breakdownByScore.entries()) {

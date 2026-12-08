@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/config';
+import { getSupabaseServerClient } from '@backend/supabase/server';
 import { loadDraftSquadForCurrentUser } from '@backend/squad/data';
 import { getMyCompetitionEntry, getPublicCompetitionById, listCompetitionEntries } from '@backend/competitions/data';
 import { loadLeaderboard } from '@backend/leaderboard/data';
@@ -9,9 +10,16 @@ export const dynamic = 'force-dynamic';
 
 export default async function CompetitionDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  let viewerUserId: string | null = null;
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseServerClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    viewerUserId = user?.id ?? null;
+  }
+
   const [competitionRes, entriesRes, myEntryRes, squad, leaderboard] = await Promise.all([
     getPublicCompetitionById(id),
-    listCompetitionEntries(id),
+    listCompetitionEntries(id, viewerUserId),
     getMyCompetitionEntry(id),
     isSupabaseConfigured() ? loadDraftSquadForCurrentUser() : Promise.resolve(null),
     loadLeaderboard(id),

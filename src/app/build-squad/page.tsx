@@ -32,6 +32,7 @@ export default async function BuildSquadPage() {
       initialMode={result.mode}
       initialCoins={result.coins}
       initialDraftSquad={result.draftSquad}
+      initialAvailableFp={result.availableFp}
       initialError={result.error}
     />
   );

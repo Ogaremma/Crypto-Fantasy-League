@@ -17,11 +17,11 @@ function num(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
 
 function fpConfig() {
   return {
-    version: 'mcap_log_v1',
-    minFp: Math.max(1, Math.floor(num(process.env.FP_PRICING_MIN_FP) ?? 1)),
-    maxFp: Math.min(700, Math.floor(num(process.env.FP_PRICING_MAX_FP) ?? 700)),
+    version: 'mcap_log_v2',
+    minFp: Math.max(1, Math.floor(num(process.env.FP_PRICING_MIN_FP) ?? 10)),
+    maxFp: Math.min(700, Math.floor(num(process.env.FP_PRICING_MAX_FP) ?? 250)),
     minMarketCapUsd: num(process.env.FP_PRICING_MIN_MARKET_CAP_USD) ?? 10_000_000,
-    maxMarketCapUsd: num(process.env.FP_PRICING_MAX_MARKET_CAP_USD) ?? 2_000_000_000_000,
+    maxMarketCapUsd: num(process.env.FP_PRICING_MAX_MARKET_CAP_USD) ?? 2_500_000_000_000,
   };
 }
 

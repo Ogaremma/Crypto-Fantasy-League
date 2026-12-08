@@ -85,7 +85,7 @@ function calculatePrizeDistribution(inputs: PrizeCalculatorInputs): CalculatorRe
   });
   
   const totalPayout = distributions.reduce((sum, d) => sum + d.total, 0n);
-  const netProfitPerWinner = distributions.map(d => d.total - parseUSDC('10'));
+  const netProfitPerWinner = distributions.map(d => d.total - entryFee);
   
   return {
     grossPool,
