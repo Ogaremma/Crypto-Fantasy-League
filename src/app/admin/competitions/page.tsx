@@ -81,7 +81,7 @@ export default async function AdminCompetitionsPage({
           </div>
           <div>
             <label htmlFor="competition-entry-fee" className="label">Entry fee (USDC)</label>
-            <input id="competition-entry-fee" name="entryFee" required inputMode="decimal" placeholder="10.00" className="input" />
+            <input id="competition-entry-fee" name="entryFee" required inputMode="decimal" placeholder="0 for free entry" defaultValue="0" className="input" />
             <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">Stored as base units. No payment is collected by this action.</p>
           </div>
           <div>

@@ -3,6 +3,30 @@ import 'server-only';
 import { getMarketDataProvider } from './providers/coingecko';
 import type { MarketAsset, MarketCatalogueQuery } from './types';
 import { calculateFpPrice, DEFAULT_FP_PRICING_CONFIG, FP_PRICING_VERSION, type FpPricingConfig } from '@/lib/fp-pricing';
+import { isStablecoinAsset } from '@/lib/stablecoins';
+
+function numEnv(name: string, fallback: number): number {
+  const v = process.env[name];
+  if (!v) return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function getCatalogueConfig(): CatalogueConfig {
+  return {
+    pricing: {
+      ...DEFAULT_FP_PRICING_CONFIG,
+      minMarketCapUsd: numEnv('FP_PRICING_MIN_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.minMarketCapUsd),
+      maxMarketCapUsd: numEnv('FP_PRICING_MAX_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.maxMarketCapUsd),
+      maxFp: Math.min(700, Math.max(1, Math.floor(numEnv('FP_PRICING_MAX_FP', 700)))),
+      minFp: Math.max(1, Math.floor(numEnv('FP_PRICING_MIN_FP', 1))),
+    },
+    excludeStablecoins: (process.env.CATALOGUE_EXCLUDE_STABLECOINS ?? 'true').toLowerCase() !== 'false',
+    minMarketCapUsd: numEnv('CATALOGUE_MIN_MARKET_CAP_USD', 10_000_000),
+    minVolume24hUsd: numEnv('CATALOGUE_MIN_VOLUME_24H_USD', 100_000),
+    maxAssetsPerPage: Math.min(100, Math.max(1, Math.floor(numEnv('CATALOGUE_MAX_PER_PAGE', 50)))),
+  };
+}
 
 export type CatalogueEligibility = {
   eligible: boolean;
@@ -33,41 +57,12 @@ export type CatalogueConfig = {
   maxAssetsPerPage: number;
 };
 
-const STABLECOIN_IDS = new Set([
-  'tether','usd-coin','dai','first-digital-usd','ethena-usde','usds','frax','true-usd',
-  'paypal-usd','gusd','usdd','tether-gold','pax-gold','usde','fdusd','pyusd','eurc','usdb',
-]);
-const STABLECOIN_SYMBOLS = new Set(['USDT','USDC','DAI','FDUSD','USDE','USDS','FRAX','TUSD','PYUSD','GUSD','USDD','EURC','USDB']);
-
-function numEnv(name: string, fallback: number): number {
-  const v = process.env[name];
-  if (!v) return fallback;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-export function getCatalogueConfig(): CatalogueConfig {
-  return {
-    pricing: {
-      ...DEFAULT_FP_PRICING_CONFIG,
-      minMarketCapUsd: numEnv('FP_PRICING_MIN_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.minMarketCapUsd),
-      maxMarketCapUsd: numEnv('FP_PRICING_MAX_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.maxMarketCapUsd),
-      maxFp: Math.min(700, Math.max(1, Math.floor(numEnv('FP_PRICING_MAX_FP', 700)))),
-      minFp: Math.max(1, Math.floor(numEnv('FP_PRICING_MIN_FP', 1))),
-    },
-    excludeStablecoins: (process.env.CATALOGUE_EXCLUDE_STABLECOINS ?? 'true').toLowerCase() !== 'false',
-    minMarketCapUsd: numEnv('CATALOGUE_MIN_MARKET_CAP_USD', 10_000_000),
-    minVolume24hUsd: numEnv('CATALOGUE_MIN_VOLUME_24H_USD', 100_000),
-    maxAssetsPerPage: Math.min(100, Math.max(1, Math.floor(numEnv('CATALOGUE_MAX_PER_PAGE', 50)))),
-  };
-}
-
-function isStablecoin(asset: MarketAsset): boolean {
-  if (STABLECOIN_IDS.has(asset.providerAssetId.toLowerCase())) return true;
-  if (STABLECOIN_SYMBOLS.has(asset.symbol.toUpperCase())) return true;
-  const name = asset.name.toLowerCase();
-  if (name.includes('usd coin') || name === 'tether' || name.includes('stablecoin')) return true;
-  return false;
+export function isStablecoin(asset: Pick<MarketAsset, 'providerAssetId' | 'symbol' | 'name'>): boolean {
+  return isStablecoinAsset({
+    symbol: asset.symbol,
+    name: asset.name,
+    providerAssetId: asset.providerAssetId,
+  });
 }
 
 export function evaluateEligibility(asset: MarketAsset, config = getCatalogueConfig()): CatalogueEligibility {
@@ -113,7 +108,9 @@ export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<C
     page: Math.max(1, query.page || 1),
   };
   const result = await provider.listAssets(safeQuery);
-  const assets = result.assets.map((a) => toCatalogueAsset(a, config));
+  const assets = result.assets
+    .filter((a) => !(config.excludeStablecoins && isStablecoin(a)))
+    .map((a) => toCatalogueAsset(a, config));
   return {
     assets,
     page: result.page,

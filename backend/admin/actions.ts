@@ -57,6 +57,14 @@ function parseUsdcAmount(value: string): string | null {
   return baseUnits.toString();
 }
 
+function parseNonNegativeUsdcAmount(value: string): string | null {
+  const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(value);
+  if (!match) return null;
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] ?? '').padEnd(6, '0'));
+  return (whole * 1_000_000n + fraction).toString();
+}
+
 function parseRequiredDate(value: string): Date | null {
   if (!value) return null;
   const date = new Date(value);
@@ -122,9 +130,9 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
     redirect(competitionsPath('Select a valid competition frequency.', 'error'));
   }
 
-  const entryFee = parseUsdcAmount(entryFeeRaw);
+  const entryFee = parseNonNegativeUsdcAmount(entryFeeRaw);
   if (!entryFee) {
-    redirect(competitionsPath('Entry fee must be a positive USDC amount with up to 6 decimals.', 'error'));
+    redirect(competitionsPath('Entry fee must be 0 (free entry) or a positive USDC amount with up to 6 decimals.', 'error'));
   }
 
   const maxParticipants = Number(maxParticipantsRaw);
@@ -341,8 +349,8 @@ export async function updateCompetitionAction(formData: FormData): Promise<void>
   if (!isUuid(competitionId)) redirect(competitionsPath('Invalid competition reference.', 'error'));
   if (name.length < 3 || name.length > 80) redirect(competitionsPath('Competition name must be between 3 and 80 characters.', 'error'));
   if (frequency !== 'daily' && frequency !== 'weekly') redirect(competitionsPath('Select a valid competition frequency.', 'error'));
-  const entryFee = parseUsdcAmount(entryFeeRaw);
-  if (!entryFee) redirect(competitionsPath('Entry fee must be a positive USDC amount with up to 6 decimals.', 'error'));
+  const entryFee = parseNonNegativeUsdcAmount(entryFeeRaw);
+  if (!entryFee) redirect(competitionsPath('Entry fee must be 0 (free entry) or a positive USDC amount with up to 6 decimals.', 'error'));
   const maxParticipants = Number(maxParticipantsRaw);
   if (!Number.isInteger(maxParticipants) || maxParticipants < 2 || maxParticipants > 100_000) redirect(competitionsPath('Maximum participants must be between 2 and 100,000.', 'error'));
   if (!registrationOpensAt || !registrationClosesAt || !competitionStartsAt || !competitionEndsAt) redirect(competitionsPath('Enter valid registration and competition dates.', 'error'));

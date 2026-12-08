@@ -2,14 +2,18 @@
 
 [api]
 port = 54321
-schemas = ["public"]
-extra_search_path = ["public"]
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
 [db]
 port = 54322
 shadow_port = 54320
-major_version = 15
+major_version = 17
+
+[db.pooler]
+default_pool_size = 15
+max_client_conn = 200
 
 [studio]
 port = 54323
@@ -24,12 +28,60 @@ additional_redirect_urls = ["http://localhost:3000/**"]
 jwt_expiry = 3600
 enable_signup = true
 enable_anonymous_sign_ins = false
+minimum_password_length = 8
 
 [auth.email]
 enable_signup = true
 double_confirm_changes = true
-enable_confirmations = false
-max_frequency = "1s"
+enable_confirmations = true
+max_frequency = "1m0s"
+require_current_password = true
+
+[auth.captcha]
+enabled = true
+provider = "turnstile"
+secret = "placeholder-for-cli-validation"
+
+[auth.email.notification.email_changed]
+enabled = true
+
+[auth.email.notification.identity_linked]
+enabled = true
+
+[auth.email.notification.identity_unlinked]
+enabled = true
+
+[auth.email.notification.mfa_factor_enrolled]
+enabled = true
+
+[auth.email.notification.mfa_factor_unenrolled]
+enabled = true
+
+[auth.email.notification.password_changed]
+enabled = true
+
+[auth.email.notification.phone_changed]
+enabled = true
+
+[auth.external.google]
+client_id = "553512701962-1lvpd7urpj6qj1vsnp8be0bg9ndsmdo3.apps.googleusercontent.com"
+enabled = true
+
+[auth.mfa]
+max_enrolled_factors = 1
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.oauth_server]
+enabled = true
+
+[auth.sms]
+enable_confirmations = true
 
 [analytics]
+enabled = false
+
+[storage.vector]
 enabled = false

@@ -59,3 +59,9 @@ contracts/lib/
 /test-results/
 /e2e/test-credentials.json
 /e2e/_*.js
+
+.env*
+
+# Local tooling / scratch
+.tmp/
+supabase/.temp/

@@ -2,6 +2,7 @@ import 'server-only';
 
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
+import { isStablecoinAsset } from '@/lib/stablecoins';
 import type { Coin, CoinCategory } from '@/types';
 
 export type SquadCatalogueMode = 'production' | 'test' | 'unavailable';
@@ -84,7 +85,9 @@ export async function loadDraftSquadForCurrentUser(): Promise<DraftSquadLoadResu
     return { configured: true, mode: 'unavailable', coins: [], draftSquad: null, error: `Failed to load coin catalogue: ${coinError.message}` };
   }
 
-  const coins = (coinRows as CoinRow[]).map(mapCoin).filter((c: Coin) => c.isActive && c.fpPrice > 0);
+  const coins = (coinRows as CoinRow[])
+    .map(mapCoin)
+    .filter((c: Coin) => c.isActive && c.fpPrice > 0 && !isStablecoinAsset({ symbol: c.symbol, name: c.name, providerAssetId: c.coingeckoId }));
   const mode: SquadCatalogueMode = coins.some((c) => c.isTest) ? 'test' : 'production';
 
   const { data: squadRow, error: squadError } = await supabase

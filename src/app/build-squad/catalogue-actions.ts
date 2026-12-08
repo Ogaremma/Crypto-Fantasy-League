@@ -2,7 +2,7 @@
 
 import { getSupabaseServerClient, getSupabaseServiceClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getMarketAssetByProviderId, getCatalogueConfig } from '@backend/market-data/catalogue';
+import { getMarketAssetByProviderId, getCatalogueConfig, isStablecoin } from '@backend/market-data/catalogue';
 import { FP_PRICING_VERSION } from '@/lib/fp-pricing';
 
 export type EnsureCatalogueCoinResult = {
@@ -46,6 +46,9 @@ export async function ensureCatalogueCoinAction(providerAssetId: string): Promis
   try {
     const asset = await getMarketAssetByProviderId(providerAssetId);
     if (!asset) return { ok: false, message: 'Asset not found from market-data provider.' };
+    if (isStablecoin(asset)) return { ok: false, message: 'Stablecoins are excluded from the fantasy catalogue.' };
+    
+    // Safety: reject even if isStablecoin didn't catch it but provider eligibility did
     if (!asset.eligibility.eligible || asset.fpPrice === null) {
       return { ok: false, message: asset.eligibility.reason || 'Asset is not eligible for squad selection.' };
     }

@@ -48,7 +48,8 @@ export async function loadLeaderboard(competitionId?: string): Promise<Leaderboa
 
   const { data: comps, error: compErr } = await supabase
     .from('competitions')
-    .select('id,name,status,competition_starts_at,competition_ends_at,participant_count')
+    .select('id,name,status,competition_starts_at,competition_ends_at,current_participants')
+    .eq('is_published', true)
     .in('status', ['in_progress', 'registration_closed', 'completed', 'settled'])
     .order('competition_ends_at', { ascending: false })
     .limit(30);
@@ -62,7 +63,7 @@ export async function loadLeaderboard(competitionId?: string): Promise<Leaderboa
     status: c.status,
     startsAt: c.competition_starts_at,
     endsAt: c.competition_ends_at,
-    entryCount: c.participant_count ?? null,
+    entryCount: c.current_participants ?? null,
   }));
 
   const selectedCompetitionId = competitionId && competitions.some((c) => c.id === competitionId)

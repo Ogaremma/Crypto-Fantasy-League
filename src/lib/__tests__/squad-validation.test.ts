@@ -9,6 +9,8 @@ const coins: Coin[] = [
   { id: 'c5', symbol: 'SAND', name: 'Sandbox', category: 'Gaming', coingeckoId: 'the-sandbox', fpPrice: 80, isActive: true },
   { id: 'c6', symbol: 'ONDO', name: 'Ondo', category: 'RWA', coingeckoId: 'ondo-finance', fpPrice: 50, isActive: true },
   { id: 'c7', symbol: 'BAD', name: 'Bad', category: 'L1', coingeckoId: 'bad', fpPrice: 0 as any, isActive: false },
+  { id: 'usd1', symbol: 'USDC', name: 'USD Coin', category: 'L1', coingeckoId: 'usd-coin', fpPrice: 10, isActive: true },
+  { id: 'usd2', symbol: 'AXLUSDC', name: 'Bridged USDC', category: 'L2', coingeckoId: 'axlusdc', fpPrice: 10, isActive: true },
 ];
 
 describe('squad-validation (flexible squads)', () => {
@@ -74,5 +76,17 @@ describe('squad-validation (flexible squads)', () => {
 
   it('budget constant is 700', () => {
     expect(SQUAD_BUDGET_FP).toBe(700);
+  });
+
+  it('rejects stablecoins in squads', () => {
+    const result = validateSquad({ selectedCoinIds: ['c1', 'usd1'], captainCoinId: 'c1', availableCoins: coins });
+    expect(result.isValid).toBe(false);
+    expect(result.errors.some(e => e.code === 'STABLECOIN_EXCLUDED')).toBe(true);
+  });
+
+  it('rejects bridged/wrapped stablecoin variants', () => {
+    const result = validateSquad({ selectedCoinIds: ['usd2'], captainCoinId: 'usd2', availableCoins: coins });
+    expect(result.isValid).toBe(false);
+    expect(result.errors.some(e => e.code === 'STABLECOIN_EXCLUDED')).toBe(true);
   });
 });

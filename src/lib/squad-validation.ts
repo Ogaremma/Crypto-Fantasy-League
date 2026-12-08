@@ -1,4 +1,5 @@
 import type { Coin, CoinCategory } from '@/types';
+import { isStablecoinAsset } from './stablecoins';
 
 export const SQUAD_BUDGET_FP = 700;
 export const SQUAD_MIN_SIZE = 1;
@@ -32,6 +33,7 @@ export type ValidationErrorCode =
   | 'INVALID_SQUAD_SIZE'
   | 'COIN_NOT_ACTIVE'
   | 'COIN_NOT_FOUND'
+  | 'STABLECOIN_EXCLUDED'
   | 'SQUAD_TOO_LARGE'
   | 'SQUAD_EMPTY';
 
@@ -81,6 +83,10 @@ export function validateSquad(input: SquadValidationInput): ValidationResult {
     const coin = coinMap.get(coinId);
     if (!coin) {
       errors.push({ code: 'COIN_NOT_FOUND', message: `Coin ${coinId} not found in catalogue.`, coinId });
+      continue;
+    }
+    if (isStablecoinAsset({ symbol: coin.symbol, name: coin.name, providerAssetId: coin.coingeckoId })) {
+      errors.push({ code: 'STABLECOIN_EXCLUDED', message: `Stablecoin ${coin.symbol} is not allowed in fantasy squads.`, coinId });
       continue;
     }
     if (!coin.isActive) {

@@ -23,14 +23,15 @@ async function recordJobStart(supabase: any, jobName: string, jobKey: string, co
     p_job_name: jobName,
     p_job_key: jobKey,
     p_competition_id: competitionId ?? null,
+    p_stale_after_seconds: 900,
   });
   if (error) return { id: null as string | null, error, skipped: false };
   const row = Array.isArray(data) ? data[0] : data;
   if (!row) return { id: null as string | null, error: new Error('claim_market_job returned no row'), skipped: false };
   if (!row.claimed) {
-    return { id: row.id as string, error: null, skipped: true, status: row.status as string };
+    return { id: row.job_id as string, error: null, skipped: true, status: row.job_status as string };
   }
-  return { id: row.id as string, error: null, skipped: false, status: row.status as string };
+  return { id: row.job_id as string, error: null, skipped: false, status: row.job_status as string };
 }
 
 async function finishJob(supabase: any, id: string | null, status: 'succeeded'|'failed'|'skipped', details: Record<string, unknown>, errorMessage?: string) {

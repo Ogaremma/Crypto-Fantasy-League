@@ -8,7 +8,7 @@ crons = ["*/15 * * * *"]
 
 [vars]
 # Base URL of deployed Next.js app (no trailing slash required)
-APP_BASE_URL = "http://localhost:3000"
+APP_BASE_URL = "https://crypto-fantasy-league-ten.vercel.app"
 
 # Secrets (set via wrangler secret put, never commit):
 # - MARKET_AUTOMATION_SECRET (must match app server env)
