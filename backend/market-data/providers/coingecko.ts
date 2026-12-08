@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { env } from '@/lib/config';
+import { isStablecoinAsset } from '@/lib/stablecoins';
 import type { MarketAsset, MarketAssetDetail, MarketCatalogueQuery, MarketCatalogueResult, MarketDataProvider } from '../types';
 
 type CGMarket = {
@@ -147,8 +148,11 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
     const fetchedAt = new Date().toISOString();
 
     if (query.search && query.search.trim()) {
-      const s = await fetchJson<{ coins: Array<{ id: string }> }>('/search', { query: query.search.trim() });
-      const ids = (s.coins ?? []).map((c) => c.id).filter(Boolean);
+      const s = await fetchJson<{ coins: Array<{ id: string; symbol?: string; name?: string }> }>('/search', { query: query.search.trim() });
+      const coins = (s.coins ?? []).filter(
+        (c) => c.id && !isStablecoinAsset({ symbol: c.symbol ?? '', name: c.name ?? '', providerAssetId: c.id })
+      );
+      const ids = coins.map((c) => c.id);
       const start = (page - 1) * perPage;
       const pageIds = ids.slice(start, start + perPage);
       const assets = pageIds.length ? await this.getAssetsByIds(pageIds) : [];

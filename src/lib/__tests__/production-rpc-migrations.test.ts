@@ -10,6 +10,10 @@ describe('production RPC fix migrations (20241214 + 20241215)', () => {
     path.join(process.cwd(), 'supabase/migrations/20241215000000_fix_join_response_semantics.sql'),
     'utf8'
   );
+  const m16 = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20241216000000_extend_stablecoin_detection.sql'),
+    'utf8'
+  );
 
   it('drops the ambiguous 3-argument claim_market_job overload', () => {
     expect(m14).toContain('DROP FUNCTION IF EXISTS public.claim_market_job(text, text, uuid)');
@@ -45,6 +49,16 @@ describe('production RPC fix migrations (20241214 + 20241215)', () => {
   it('deactivates any existing stablecoin rows in the coins table', () => {
     expect(m14).toContain('UPDATE public.coins');
     expect(m14).toContain('is_stablecoin_coin(symbol, name, coingecko_id)');
+  });
+
+  it('extends database stablecoin detection to bridged/wrapped/lookalike variants', () => {
+    expect(m16).toContain('CREATE OR REPLACE FUNCTION public.is_stablecoin_coin');
+    expect(m16).toContain("UPPER(p_symbol) LIKE '%USDC%'");
+    expect(m16).toContain("UPPER(p_symbol) LIKE '%USDT%'");
+    expect(m16).toContain("LOWER(p_provider_id) LIKE '%usdc%'");
+    expect(m16).toContain("p_name ILIKE '%usdc%'");
+    expect(m16).toContain('UPDATE public.coins');
+    expect(m16).toContain('REVOKE EXECUTE ON FUNCTION public.is_stablecoin_coin(text, text, text) FROM PUBLIC');
   });
 
   it('still blocks paid entries until payment verification exists', () => {

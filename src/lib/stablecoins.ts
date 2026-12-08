@@ -13,6 +13,7 @@ const STABLECOIN_IDS = new Set([
   'stabl-fi', 'stabl', 'mountain-protocol-usdm', 'usdm', 'standard-euro', 'sdt', 'eusd',
   'tether-fiat-token', 'bridged-tether', 'bridged-usd-coin', 'axlusdc', 'usdc-e', 'usd-coin-pos-bridge',
   'usdt-pos-bridge', 'usdt-polygon-bridge', 'usdc-polygon-bridge', 'usdc-base-bridge',
+  'usdcx', 'curve-fi-frax-usdc', 'wintermute-usdc-select', 'galaxy-usdc-quality', 'galaxy-usdc-quality-base',
 ]);
 
 const STABLECOIN_SYMBOLS = new Set([
@@ -34,6 +35,10 @@ export function isStablecoinAsset(asset: {
   if (STABLECOIN_IDS.has(id)) return true;
   if (STABLECOIN_SYMBOLS.has(symbol)) return true;
 
+  // Stablecoin-family tickers, including bridged/lookalike variants (e.g. USDCX, AXLUSDC, USDCAT)
+  if (symbol.includes('USDC') || symbol.includes('USDT')) return true;
+  if (id.includes('usdc') || id.includes('usdt')) return true;
+
   // Patterns
   if (name.includes('stablecoin')) return true;
   if (name.includes('usd coin')) return true;
@@ -41,6 +46,7 @@ export function isStablecoinAsset(asset: {
   if (name.includes('euro coin')) return true;
   if (name.includes('gold-pegged')) return true;
   if (name.includes('dollar-pegged')) return true;
+  if (name.includes('usdc') || name.includes('usdt')) return true;
 
   // Normalized symbol checks (strip prefixes like axl, w, st, etc)
   const normalized = symbol.replace(/^(AXL|W|ST|ANY|BNB|BASE|ARB|OP|POLY|AVAX)/, '');

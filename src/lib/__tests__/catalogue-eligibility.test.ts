@@ -67,6 +67,12 @@ describe('catalogue eligibility', () => {
     expect(isStablecoin(asset({ providerAssetId: 'axlusdc', symbol: 'AXLUSDC', name: 'Bridged USDC' }))).toBe(true);
     expect(isStablecoin(asset({ providerAssetId: 'usdc-e', symbol: 'USDC.E', name: 'USDC on Base' }))).toBe(true);
     expect(isStablecoin(asset({ providerAssetId: 'weth', symbol: 'WETH', name: 'Wrapped Ether' }))).toBe(false);
+    expect(isStablecoin(asset({ providerAssetId: 'usdcx', symbol: 'USDCX', name: 'USDCx' }))).toBe(true);
+    expect(isStablecoin(asset({ providerAssetId: 'wintermute-usdc-select', symbol: 'ARMUSDCS', name: 'Wintermute USDC Select' }))).toBe(true);
+    expect(isStablecoin(asset({ providerAssetId: 'galaxy-usdc-quality', symbol: 'ETH:GUSDCQ', name: 'Galaxy USDC Quality (Ethereum)' }))).toBe(true);
+    expect(isStablecoin(asset({ providerAssetId: 'curve-fi-frax-usdc', symbol: 'CRVFRAX', name: 'Curve.fi FRAX/USDC' }))).toBe(true);
+    expect(isStablecoin(asset({ providerAssetId: 'magic-usdc-generator', symbol: 'MUG', name: 'Magic USDC Generator' }))).toBe(true);
+    expect(isStablecoin(asset({ providerAssetId: 'sushi', symbol: 'SUSHI', name: 'SushiSwap' }))).toBe(false);
   });
 
   it('removes stablecoins from catalogue listings (default exclusion on)', async () => {
