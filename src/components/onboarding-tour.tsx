@@ -91,15 +91,23 @@ export function OnboardingTour() {
   }, [open, pathname, step]);
 
   useEffect(() => {
-    const maybeStart = () => {
+    if (pathname === "/dashboard" && shouldAutoStartTour()) {
+      window.localStorage.removeItem("cfl_tour_pending");
+      setStepIndex(0);
+      setOpen(true);
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    const onReplay = () => {
       if (shouldAutoStartTour()) {
+        window.localStorage.removeItem("cfl_tour_pending");
         setStepIndex(0);
         setOpen(true);
       }
     };
-    maybeStart();
-    window.addEventListener("cfl-tour-start", maybeStart);
-    return () => window.removeEventListener("cfl-tour-start", maybeStart);
+    window.addEventListener("cfl-tour-start", onReplay);
+    return () => window.removeEventListener("cfl-tour-start", onReplay);
   }, []);
 
   useEffect(() => {
