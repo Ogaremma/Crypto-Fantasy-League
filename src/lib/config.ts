@@ -60,6 +60,30 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
+/**
+ * Client components cannot rely on the zod-parsed `env` object: Next.js only
+ * inlines `process.env.NEXT_PUBLIC_*` for statically referenced property
+ * accesses, and accessing the whole `process.env` object at runtime yields an
+ * empty object in the browser bundle. These literals are the property accesses
+ * the bundler can statically substitute, so client-side feature flags and
+ * Supabase config keep working after hydration.
+ */
+const publicEnv = {
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+  supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  supabasePublishableKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  googleOAuthEnabled: process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED,
+  turnstileSiteKey: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY,
+} as const;
+
+function literalBoolean(value: string | undefined): boolean | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off', ''].includes(normalized)) return false;
+  return undefined;
+}
+
 let cachedEnv: Env | null = null;
 
 export function getEnv(): Env {
@@ -144,15 +168,20 @@ export function isDemoMode(): boolean {
  * anon key. Both are public client credentials, but the service role key is not.
  */
 export function getSupabasePublishableKey(): string | undefined {
-  return env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  return (
+    publicEnv.supabasePublishableKey ??
+    publicEnv.supabaseAnonKey ??
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
 }
 
 export function getSupabaseUrl(): string | undefined {
-  return env.NEXT_PUBLIC_SUPABASE_URL;
+  return publicEnv.supabaseUrl ?? env.NEXT_PUBLIC_SUPABASE_URL;
 }
 
 export function isSupabaseConfigured(): boolean {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = getSupabaseUrl();
   const key = getSupabasePublishableKey();
   if (!url || !key) return false;
   if (url.includes('localhost:54321') && key === 'dummy-key-for-build') return false;
@@ -165,11 +194,11 @@ export function isPrivyConfigured(): boolean {
 }
 
 export function isGoogleOAuthEnabled(): boolean {
-  return env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === true;
+  return literalBoolean(publicEnv.googleOAuthEnabled) ?? env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === true;
 }
 
 export function isTurnstileConfigured(): boolean {
-  return Boolean(env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
+  return Boolean(publicEnv.turnstileSiteKey ?? env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
 }
 
 export function getTurnstileSecretKey(): string | undefined {

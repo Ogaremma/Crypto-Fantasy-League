@@ -74,6 +74,21 @@ export function roundPoints(value: number, decimals = 6): number {
   return Object.is(n, -0) ? 0 : n;
 }
 
+/**
+ * Snapshots captured from the same provider payload can share a timestamp.
+ * Scoring requires the closing snapshot to be strictly after the opening one,
+ * so nudge the closing timestamp forward by `minDeltaMs` when needed.
+ */
+export function ensureTimestampAfter(
+  currentMs: number,
+  priorMs: number | null | undefined,
+  minDeltaMs = 1000
+): number {
+  if (priorMs === null || priorMs === undefined || !Number.isFinite(priorMs)) return currentMs;
+  if (!Number.isFinite(currentMs)) return priorMs + minDeltaMs;
+  return currentMs > priorMs ? currentMs : priorMs + minDeltaMs;
+}
+
 export function calculatePercentageChange(startPriceUsd: number, endPriceUsd: number): number {
   assertFinitePositive(startPriceUsd, 'startPriceUsd');
   assertFinitePositive(endPriceUsd, 'endPriceUsd');

@@ -15,7 +15,11 @@ import {
 import { rateLimit } from '@backend/auth/rate-limit';
 import type { AuthState } from '@shared/auth/action-state';
 
-function getOrigin(): string {
+async function getOrigin(): Promise<string> {
+  const headerList = await headers();
+  const host = headerList.get('x-forwarded-host') ?? headerList.get('host');
+  const proto = headerList.get('x-forwarded-proto') ?? 'https';
+  if (host) return `${proto}://${host}`;
   return env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
 }
 
@@ -124,7 +128,7 @@ export async function signUpAction(
     email: input.email,
     password: input.password,
     options: {
-      emailRedirectTo: `${getOrigin()}/auth/confirm?next=/onboarding`,
+      emailRedirectTo: `${await getOrigin()}/auth/confirm?next=/onboarding`,
       captchaToken: turnstile.captchaTokenForSupabase,
       data: {
         username: input.username.trim(),
@@ -338,7 +342,7 @@ export async function requestPasswordResetAction(
 
   const supabase = await getSupabaseServerClient();
   await supabase.auth.resetPasswordForEmail(parsedEmail.data, {
-    redirectTo: `${getOrigin()}/auth/callback?next=/reset-password`,
+    redirectTo: `${await getOrigin()}/auth/callback?next=/reset-password`,
     captchaToken: turnstile.captchaTokenForSupabase,
   });
 
@@ -424,7 +428,7 @@ export async function resendVerificationAction(
   await supabase.auth.resend({
     type: 'signup',
     email: parsedEmail.data,
-    options: { emailRedirectTo: `${getOrigin()}/auth/confirm?next=/onboarding` },
+    options: { emailRedirectTo: `${await getOrigin()}/auth/confirm?next=/onboarding` },
   });
 
   return { status: 'success', message: 'If that address can be used, a new email is on its way.' };

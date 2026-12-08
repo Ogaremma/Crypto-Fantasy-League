@@ -56,6 +56,49 @@ function errMsg(err: unknown): string {
 }
 
 /**
+ * Recomputes denormalized profile stats from source-of-truth tables.
+ * Idempotent so scoring retries and re-scores never double count.
+ */
+async function refreshProfileCompetitionCounters(
+  supabase: ReturnType<typeof getSupabaseServiceClient>,
+  userIds: string[]
+): Promise<void> {
+  for (const userId of [...new Set(userIds)]) {
+    const { data: entryRows, error: entryErr } = await supabase
+      .from('entries')
+      .select('competition_id')
+      .eq('user_id', userId)
+      .eq('status', 'confirmed');
+    if (entryErr) throw new Error(`Failed to load entries for profile counters: ${entryErr.message}`);
+
+    const competitionIds = [...new Set((entryRows ?? []).map((row) => row.competition_id))];
+    let competitionsEntered = 0;
+    if (competitionIds.length > 0) {
+      const { data: finalized, error: compErr } = await supabase
+        .from('competitions')
+        .select('id')
+        .in('id', competitionIds)
+        .in('status', ['completed', 'settled']);
+      if (compErr) throw new Error(`Failed to load competitions for profile counters: ${compErr.message}`);
+      competitionsEntered = (finalized ?? []).length;
+    }
+
+    const { count: competitionsWon, error: wonErr } = await supabase
+      .from('competition_scores' as any)
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('rank', 1);
+    if (wonErr) throw new Error(`Failed to count wins for profile counters: ${wonErr.message}`);
+
+    const { error: updateErr } = await supabase
+      .from('profiles')
+      .update({ competitions_entered: competitionsEntered, competitions_won: competitionsWon ?? 0 })
+      .eq('id', userId);
+    if (updateErr) throw new Error(`Failed to update profile counters: ${updateErr.message}`);
+  }
+}
+
+/**
  * Scores a competition using recorded opening/closing price snapshots only.
  * Idempotent: existing score rows are not duplicated; wallet credit uses idempotency key.
  * Fails safely when required snapshots are missing/invalid.
@@ -247,11 +290,11 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
   // Deterministic ranking: same score => same rank (competition ranking), ordered by score desc then scored_at asc.
   const { data: scores, error: scoresErr } = await supabase
     .from('competition_scores' as any)
-    .select('id,total_score,scored_at')
+    .select('id,total_score,scored_at,user_id')
     .eq('competition_id', competitionId)
     .order('total_score', { ascending: false })
     .order('scored_at', { ascending: true })
-    .returns<Array<{ id: string; total_score: number | string; scored_at: string }>>();
+    .returns<Array<{ id: string; total_score: number | string; scored_at: string; user_id: string }>>();
   if (scoresErr) throw new Error(`Failed to load scores for ranking: ${scoresErr.message}`);
 
   let rank = 0;
@@ -266,6 +309,19 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
     }
     const { error: rankErr } = await supabase.from('competition_scores' as any).update({ rank }).eq('id', row.id);
     if (rankErr) throw new Error(`Failed to persist rank for score ${row.id}: ${rankErr.message}`);
+
+    // Mirror the finalized result onto the entry row (public leaderboard/RLS reads final_rank).
+    const { error: entryErr } = await supabase
+      .from('entries')
+      .update({ final_score: scoreNum, final_rank: rank })
+      .eq('competition_id', competitionId)
+      .eq('user_id', row.user_id);
+    if (entryErr) throw new Error(`Failed to persist final result for entry of user ${row.user_id}: ${entryErr.message}`);
+  }
+
+  const affectedUserIds = (scores ?? []).map((row) => row.user_id);
+  if (affectedUserIds.length > 0) {
+    await refreshProfileCompetitionCounters(supabase, affectedUserIds);
   }
 
   return result;

@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { getSupabaseServiceClient } from '@backend/supabase/server';
+import { ensureTimestampAfter } from '@/lib/scoring';
 import { getMarketDataProvider } from './providers/coingecko';
 
 export type SnapshotType = 'opening' | 'closing';
@@ -50,6 +51,18 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
   const assets = await provider.getAssetsByIds(input.providerAssetIds);
   const result: CaptureCompetitionSnapshotsResult = { competitionId: input.competitionId, snapshotType: input.snapshotType, inserted: 0, skippedExisting: 0, failures: [] };
 
+  // Closing snapshots must sort strictly after their opening counterparts.
+  const openingTimestamps = new Map<string, number>();
+  if (input.snapshotType === 'closing') {
+    const { data: openings, error: openingErr } = await supabase
+      .from('price_snapshots')
+      .select('coin_id,timestamp')
+      .eq('competition_id', input.competitionId)
+      .eq('snapshot_type', 'opening');
+    if (openingErr) throw new Error(`Failed to load opening snapshots: ${openingErr.message}`);
+    for (const row of openings ?? []) openingTimestamps.set(row.coin_id, Date.parse(row.timestamp));
+  }
+
   for (const assetId of input.providerAssetIds) {
     try {
       const coin = coinByProviderId.get(assetId);
@@ -80,10 +93,15 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
         throw new Error(`Snapshot observation time ${observedAt} outside allowed window`);
       }
 
+      const openingMs = input.snapshotType === 'closing' ? openingTimestamps.get(coin.id) : undefined;
+      const storedMs = input.snapshotType === 'closing' ? ensureTimestampAfter(observedMs, openingMs) : observedMs;
+      const storedAt = new Date(storedMs).toISOString();
+      const adjustedForOrdering = storedMs !== observedMs;
+
       const { error: insErr } = await supabase.from('price_snapshots').insert({
         coin_id: coin.id,
         price_usd: asset.currentPriceUsd,
-        timestamp: observedAt,
+        timestamp: storedAt,
         source: 'coingecko',
         provider_ref: asset.providerAssetId,
         competition_id: input.competitionId,
@@ -97,6 +115,7 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
           collectedAt: new Date().toISOString(),
           provider: asset.provider,
           observedAt,
+          timestampAdjustedForOrdering: adjustedForOrdering,
           windowStart: input.windowStart,
           windowEnd: input.windowEnd,
         },

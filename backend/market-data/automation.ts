@@ -144,8 +144,15 @@ export async function runMarketAutomation(): Promise<{ ok: boolean; ranAt: strin
             results.push({ job: jobName, competitionId: comp.id, status: 'failed', error: 'Required opening/closing snapshots missing or invalid' });
           } else {
             const scoreResult = await scoreCompetitionById(comp.id);
-            await finishJob(supabase, startRow.id, 'succeeded', scoreResult as any);
-            results.push({ job: jobName, competitionId: comp.id, status: 'succeeded', details: scoreResult as any });
+            if (scoreResult.failures.length > 0) {
+              // Surface per-entry scoring failures so the job is retried/inspected instead of silently "succeeding".
+              const message = `Scoring completed with ${scoreResult.failures.length} failed entr${scoreResult.failures.length === 1 ? 'y' : 'ies'}`;
+              await finishJob(supabase, startRow.id, 'failed', scoreResult as any, message);
+              results.push({ job: jobName, competitionId: comp.id, status: 'failed', details: scoreResult as any, error: message });
+            } else {
+              await finishJob(supabase, startRow.id, 'succeeded', scoreResult as any);
+              results.push({ job: jobName, competitionId: comp.id, status: 'succeeded', details: scoreResult as any });
+            }
           }
         } catch (e: any) {
           await finishJob(supabase, startRow.id, 'failed', {}, e?.message || String(e));
