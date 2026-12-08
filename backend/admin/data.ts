@@ -123,6 +123,27 @@ export async function getAdminAuditLogs(): Promise<{
   return { logs: data ?? [], error: null };
 }
 
+export async function getRoleChangeAuditLogs(): Promise<{
+  logs: AdminAuditLog[];
+  error: string | null;
+}> {
+  const { client, error } = getClientOrError();
+  if (!client) return { logs: [], error };
+
+  const { data, error: queryError } = await client
+    .from('admin_audit_logs')
+    .select('*')
+    .in('action', ['user.role_update', 'admin_bootstrap_role_assigned'])
+    .order('created_at', { ascending: false })
+    .limit(25);
+
+  if (queryError) {
+    return { logs: [], error: 'Unable to load role-change audit history.' };
+  }
+
+  return { logs: data ?? [], error: null };
+}
+
 export async function getAdminWallets(): Promise<{
   wallets: AdminWalletRow[];
   error: string | null;

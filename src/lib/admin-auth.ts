@@ -1,4 +1,10 @@
-import { isAdminRole, isSuperAdminRole, type AppRole } from '@shared/auth/roles';
+import {
+  canAccessFinancialAdmin,
+  canAccessModeration,
+  isAdminRole,
+  isSuperAdminRole,
+  type AppRole,
+} from '@shared/auth/roles';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -12,11 +18,13 @@ export interface AuthorizationDecision {
 }
 
 /**
- * Role management policy:
- * - Super-admin privileges are strictly separate from ordinary admin privileges.
- * - Users can never grant themselves administrative privileges or change their own role.
- * - Only an authorized super-admin can grant admin access using an authenticated user ID.
- * - At least one super-admin must always remain.
+ * 4-tier role hierarchy policy (`super_admin` > `admin` > `moderator` > `user`):
+ * - Users & moderators can never grant or revoke roles.
+ * - Nobody can grant themselves privileges or change their own role.
+ * - `super_admin`: can promote/demote/revoke any other user to any role (cannot demote last active super_admin).
+ * - `admin`: can create/manage/revoke `moderator` and `user` roles for non-admin targets; can grant `admin`
+ *   only when explicitly authorized via `allowAdminGrantByAdmin: true`; CANNOT grant/revoke `super_admin`
+ *   and CANNOT modify `admin` or `super_admin` accounts.
  */
 export function authorizeRoleChange(input: {
   actorId: string;
@@ -25,9 +33,10 @@ export function authorizeRoleChange(input: {
   currentTargetRole: AppRole;
   nextRole: AppRole;
   remainingSuperAdmins: number;
+  allowAdminGrantByAdmin?: boolean;
 }): AuthorizationDecision {
-  if (!isSuperAdminRole(input.actorRole)) {
-    return { allowed: false, reason: 'Only a super administrator can change user roles.' };
+  if (!isAdminRole(input.actorRole)) {
+    return { allowed: false, reason: 'Only authorized administrators can change user roles.' };
   }
   if (!isValidAuthenticatedUserId(input.actorId) || !isValidAuthenticatedUserId(input.targetUserId)) {
     return { allowed: false, reason: 'Authenticated user IDs (UUIDs) are required for role changes.' };
@@ -35,15 +44,48 @@ export function authorizeRoleChange(input: {
   if (input.actorId === input.targetUserId) {
     return { allowed: false, reason: 'Users cannot grant themselves administrative privileges or change their own role.' };
   }
-  if (!['user', 'admin', 'super_admin'].includes(input.nextRole)) {
+  if (!['user', 'moderator', 'admin', 'super_admin'].includes(input.nextRole)) {
     return { allowed: false, reason: 'Invalid target role.' };
   }
-  if (
-    input.currentTargetRole === 'super_admin' &&
-    input.nextRole !== 'super_admin' &&
-    input.remainingSuperAdmins <= 1
-  ) {
-    return { allowed: false, reason: 'At least one super administrator must remain.' };
+
+  if (isSuperAdminRole(input.actorRole)) {
+    if (
+      input.currentTargetRole === 'super_admin' &&
+      input.nextRole !== 'super_admin' &&
+      input.remainingSuperAdmins <= 1
+    ) {
+      return { allowed: false, reason: 'At least one super administrator must remain.' };
+    }
+    return { allowed: true, reason: null };
+  }
+
+  // Ordinary admin rules:
+  if (input.nextRole === 'super_admin' || input.currentTargetRole === 'super_admin') {
+    return { allowed: false, reason: 'Only a super administrator can grant or revoke Super Admin privileges.' };
+  }
+  if (input.currentTargetRole === 'admin') {
+    return { allowed: false, reason: 'Only a super administrator can modify or revoke an Admin account.' };
+  }
+  if (input.nextRole === 'admin' && input.allowAdminGrantByAdmin !== true) {
+    return { allowed: false, reason: 'Only a super administrator can grant Admin roles without explicit delegation.' };
+  }
+
+  return { allowed: true, reason: null };
+}
+
+export function authorizeModerationAction(input: { actorRole: AppRole }): AuthorizationDecision {
+  if (!canAccessModeration(input.actorRole)) {
+    return { allowed: false, reason: 'Moderator or administrator privileges are required.' };
+  }
+  return { allowed: true, reason: null };
+}
+
+export function authorizeFinancialAdmin(input: { actorRole: AppRole }): AuthorizationDecision {
+  if (!canAccessFinancialAdmin(input.actorRole)) {
+    return {
+      allowed: false,
+      reason: 'Moderators and regular users cannot access treasury, prize, or financial administration.',
+    };
   }
   return { allowed: true, reason: null };
 }
@@ -59,8 +101,9 @@ export interface AuthorizedFpRewardRecord {
 
 /**
  * Authorized FP reward policy:
- * - Requires admin or super_admin role.
+ * - Requires admin or super_admin role (moderators and users denied).
  * - No finite admin reward balance cap.
+ * - Cannot self-award.
  * - Every reward records administrator ID, recipient ID, amount, reason, and timestamp.
  */
 export function authorizeFpReward(input: {

@@ -3,8 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAdminProfile } from '@backend/auth/guards';
-import { isAdminRole, type AppRole } from '@shared/auth/roles';
-import { authorizeFpReward } from '@/lib/admin-auth';
+import { APP_ROLES, isAdminRole, type AppRole } from '@shared/auth/roles';
+import { authorizeFpReward, authorizeRoleChange } from '@/lib/admin-auth';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database, Json } from '@/types/database';
 
@@ -487,21 +487,24 @@ export async function cancelCompetitionAction(formData: FormData): Promise<void>
 
 export async function updateUserRoleAction(formData: FormData): Promise<void> {
   const { profile } = await requireAdminProfile();
-
-  if (profile.role !== 'super_admin') {
-    redirect(usersPath('Only a super administrator can change roles.', 'error'));
-  }
-
   const service = serviceClientOrRedirect('/admin/users');
+
   const userId = stringField(formData, 'userId');
   const role = stringField(formData, 'role') as AppRole;
+  const reason = stringField(formData, 'reason') || 'Role updated via admin dashboard';
+  const confirmed = stringField(formData, 'confirmed') === 'true';
 
-  if (!isUuid(userId) || !isAdminRole(role) && role !== 'user') {
+  if (!isUuid(userId) || !APP_ROLES.includes(role)) {
     redirect(usersPath('Invalid user or role.', 'error'));
   }
 
-  if (userId === profile.id) {
-    redirect(usersPath('You cannot change your own role.', 'error'));
+  if (reason.length < 3 || reason.length > 300) {
+    redirect(usersPath('Provide a reason (3–300 characters) for this role change.', 'error'));
+  }
+
+  const isSensitiveChange = role === 'admin' || role === 'super_admin';
+  if (isSensitiveChange && !confirmed) {
+    redirect(usersPath('Please confirm sensitive role changes before submitting.', 'error'));
   }
 
   const { data: target, error: loadError } = await service
@@ -514,36 +517,40 @@ export async function updateUserRoleAction(formData: FormData): Promise<void> {
     redirect(usersPath('User not found.', 'error'));
   }
 
-  if (target.role === 'super_admin' && role !== 'super_admin') {
-    const { count } = await service
-      .from('profiles')
-      .select('id', { count: 'exact', head: true })
-      .eq('role', 'super_admin');
+  const { count: superAdminCount } = await service
+    .from('profiles')
+    .select('id', { count: 'exact', head: true })
+    .eq('role', 'super_admin')
+    .eq('status', 'active');
 
-    if ((count ?? 0) <= 1) {
-      redirect(usersPath('At least one super administrator must remain.', 'error'));
-    }
-  }
-
-  const { error } = await service.from('profiles').update({ role }).eq('id', userId);
-
-  if (error) {
-    redirect(usersPath('Unable to update the role.', 'error'));
-  }
-
-  const audited = await writeAudit(profile.id, profile.role, 'user.role_update', 'profile', userId, {
-    previous: target.role,
-    next: role,
+  const decision = authorizeRoleChange({
+    actorId: profile.id,
+    actorRole: profile.role as AppRole,
+    targetUserId: userId,
+    currentTargetRole: target.role as AppRole,
+    nextRole: role,
+    remainingSuperAdmins: superAdminCount ?? 0,
+    allowAdminGrantByAdmin: false,
   });
 
+  if (!decision.allowed) {
+    redirect(usersPath(decision.reason ?? 'Not authorized to make this role change.', 'error'));
+  }
+
+  const { error } = await (service.rpc as any)('manage_user_role', {
+    p_actor_id: profile.id,
+    p_target_user_id: userId,
+    p_next_role: role,
+    p_reason: reason,
+    p_allow_admin_grant: false,
+  });
+
+  if (error) {
+    redirect(usersPath(error.message || 'Unable to update the role.', 'error'));
+  }
+
   refreshAdminPaths('/admin/users');
-  redirect(
-    usersPath(
-      audited
-        ? `Role updated to ${role.replace('_', ' ')}.`
-        : 'Role updated, but the audit log entry could not be written.'
-    )
-  );
+  redirect(usersPath(`Role updated to ${role.replace('_', ' ')} and recorded in audit log.`));
 }
 
 export async function updateUserStatusAction(formData: FormData): Promise<void> {

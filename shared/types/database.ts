@@ -350,7 +350,7 @@ export interface Database {
           username: string | null;
           display_name: string | null;
           avatar_url: string | null;
-          role: 'user' | 'admin' | 'super_admin';
+          role: 'user' | 'moderator' | 'admin' | 'super_admin';
           status: 'active' | 'suspended' | 'deleted';
           onboarding_completed: boolean;
           username_updated_at: string | null;
@@ -367,7 +367,7 @@ export interface Database {
           username?: string | null;
           display_name?: string | null;
           avatar_url?: string | null;
-          role?: 'user' | 'admin' | 'super_admin';
+          role?: 'user' | 'moderator' | 'admin' | 'super_admin';
           status?: 'active' | 'suspended' | 'deleted';
           onboarding_completed?: boolean;
           username_updated_at?: string | null;
@@ -384,7 +384,7 @@ export interface Database {
           username?: string | null;
           display_name?: string | null;
           avatar_url?: string | null;
-          role?: 'user' | 'admin' | 'super_admin';
+          role?: 'user' | 'moderator' | 'admin' | 'super_admin';
           status?: 'active' | 'suspended' | 'deleted';
           onboarding_completed?: boolean;
           username_updated_at?: string | null;
@@ -451,7 +451,7 @@ export interface Database {
         Row: {
           id: number;
           actor_id: string | null;
-          actor_role: 'user' | 'admin' | 'super_admin' | null;
+          actor_role: 'user' | 'moderator' | 'admin' | 'super_admin' | null;
           action: string;
           target_type: string | null;
           target_id: string | null;
@@ -461,7 +461,7 @@ export interface Database {
         Insert: {
           id?: number;
           actor_id?: string | null;
-          actor_role?: 'user' | 'admin' | 'super_admin' | null;
+          actor_role?: 'user' | 'moderator' | 'admin' | 'super_admin' | null;
           action: string;
           target_type?: string | null;
           target_id?: string | null;
@@ -471,7 +471,7 @@ export interface Database {
         Update: {
           id?: number;
           actor_id?: string | null;
-          actor_role?: 'user' | 'admin' | 'super_admin' | null;
+          actor_role?: 'user' | 'moderator' | 'admin' | 'super_admin' | null;
           action?: string;
           target_type?: string | null;
           target_id?: string | null;
@@ -526,7 +526,7 @@ export interface Database {
       entry_status: 'pending' | 'confirmed' | 'failed' | 'refunded';
       price_source: 'coingecko' | 'manual';
       snapshot_type: 'opening' | 'closing';
-      app_role: 'user' | 'admin' | 'super_admin';
+      app_role: 'user' | 'moderator' | 'admin' | 'super_admin';
       account_status: 'active' | 'suspended' | 'deleted';
       wallet_status: 'not_configured' | 'pending' | 'ready' | 'failed' | 'disabled';
     };

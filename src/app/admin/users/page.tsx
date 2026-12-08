@@ -1,8 +1,8 @@
 import Link from 'next/link';
-import { getAdminUsers } from '@backend/admin/data';
-import { updateUserRoleAction, updateUserStatusAction } from '@backend/admin/actions';
+import { getAdminUsers, getRoleChangeAuditLogs } from '@backend/admin/data';
+import { updateUserStatusAction } from '@backend/admin/actions';
 import { requireAdminProfile } from '@backend/auth/guards';
-import { APP_ROLES, roleLabel } from '@shared/auth/roles';
+import { roleLabel, type AppRole } from '@shared/auth/roles';
 import {
   AdminEmptyState,
   AdminNotice,
@@ -12,6 +12,7 @@ import {
   formatAdminDate,
   shortenIdentifier,
 } from '@/components/admin/admin-ui';
+import { RoleChangeControl } from './RoleChangeControl';
 
 function buildQuery({
   search,
@@ -37,7 +38,10 @@ export default async function AdminUsersPage({
   const requestedPage = Number(sp.page ?? '1');
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const search = (sp.search ?? '').slice(0, 40);
-  const { users, total, pageSize, error } = await getAdminUsers({ page, search });
+  const [{ users, total, pageSize, error }, { logs: roleLogs }] = await Promise.all([
+    getAdminUsers({ page, search }),
+    getRoleChangeAuditLogs(),
+  ]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const isSuperAdmin = actor.role === 'super_admin';
 
@@ -106,9 +110,9 @@ export default async function AdminUsersPage({
               {users.map((user) => {
                 const isSelf = user.id === actor.id;
                 const canChangeRole =
-                  isSuperAdmin &&
                   !isSelf &&
-                  (user.role !== 'super_admin' || user.id !== actor.id);
+                  (isSuperAdmin ||
+                    (actor.role === 'admin' && (user.role === 'user' || user.role === 'moderator')));
                 const canChangeStatus =
                   !isSelf &&
                   (actor.role === 'super_admin' ||
@@ -158,24 +162,12 @@ export default async function AdminUsersPage({
                         ) : null}
 
                         {canChangeRole ? (
-                          <form action={updateUserRoleAction} className="flex items-center gap-2">
-                            <input type="hidden" name="userId" value={user.id} />
-                            <select
-                              name="role"
-                              defaultValue={user.role}
-                              className="input w-36 px-2 py-1.5 text-xs"
-                              aria-label={`Role for ${user.username ?? user.id}`}
-                            >
-                              {APP_ROLES.map((role) => (
-                                <option key={role} value={role}>
-                                  {roleLabel(role)}
-                                </option>
-                              ))}
-                            </select>
-                            <button type="submit" className="btn-outline btn-sm">
-                              Save
-                            </button>
-                          </form>
+                          <RoleChangeControl
+                            userId={user.id}
+                            username={user.username}
+                            currentRole={user.role as AppRole}
+                            actorRole={actor.role as AppRole}
+                          />
                         ) : null}
 
                         {canChangeStatus && user.status !== 'deleted' ? (
@@ -227,12 +219,70 @@ export default async function AdminUsersPage({
       ) : null}
 
       <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-5 text-sm text-[var(--color-text-tertiary)]">
-        <h2 className="font-semibold text-[var(--color-text-primary)]">Role controls</h2>
+        <h2 className="font-semibold text-[var(--color-text-primary)]">Role hierarchy &amp; controls</h2>
         <p className="mt-2 leading-relaxed">
-          Only super administrators can change roles. Administrators can suspend regular users.
-          Self-demotion and self-suspension are blocked. Permanent deletion must be performed in the
-          Supabase dashboard.
+          <strong>Super Admins</strong> manage all roles (super admin, admin, moderator, user).{' '}
+          <strong>Admins</strong> can assign or revoke moderator roles and suspend non-admin users,
+          but cannot grant or revoke Super Admin privileges or modify Admin accounts.{' '}
+          <strong>Moderators</strong> cannot access role management or financial administration.
+          Every role change requires a reason and is written atomically to the audit log.
         </p>
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="section-title">Recent role-change audit history</h2>
+          <Link href="/admin/audit-logs" className="text-xs text-[var(--color-accent)] hover:underline">
+            View all audit logs →
+          </Link>
+        </div>
+        {roleLogs.length === 0 ? (
+          <AdminEmptyState
+            title="No role changes recorded yet"
+            description="Role grants, promotions, demotions, and revocations appear here automatically."
+          />
+        ) : (
+          <div className="table-shell overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-xs">
+              <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)] uppercase tracking-wide text-[var(--color-text-muted)]">
+                <tr>
+                  <th className="px-4 py-3 font-medium">When</th>
+                  <th className="px-4 py-3 font-medium">Action</th>
+                  <th className="px-4 py-3 font-medium">Actor</th>
+                  <th className="px-4 py-3 font-medium">Target</th>
+                  <th className="px-4 py-3 font-medium">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-border)]">
+                {roleLogs.map((log) => {
+                  const details = (log.details ?? {}) as Record<string, unknown>;
+                  return (
+                    <tr key={log.id}>
+                      <td className="px-4 py-3 text-[var(--color-text-secondary)]">
+                        {formatAdminDate(log.created_at)}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[var(--color-text-primary)]">{log.action}</td>
+                      <td className="px-4 py-3 font-mono text-[var(--color-text-secondary)]">
+                        {log.actor_id ? shortenIdentifier(log.actor_id, 4) : 'bootstrap'} ({roleLabel(log.actor_role)})
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[var(--color-text-secondary)]">
+                        {log.target_id ? shortenIdentifier(log.target_id, 4) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-[var(--color-text-secondary)]">
+                        {details.previous && details.next
+                          ? `${String(details.previous)} → ${String(details.next)}`
+                          : details.role
+                            ? `role=${String(details.role)}`
+                            : '—'}
+                        {details.reason ? ` · ${String(details.reason)}` : ''}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );
