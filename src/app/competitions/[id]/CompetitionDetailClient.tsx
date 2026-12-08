@@ -2,7 +2,7 @@
 
 import { useFormState } from 'react-dom';
 import Link from 'next/link';
-import { formatUSDC, formatTimeRemaining } from '@/lib/demo-fixtures';
+import { formatUSDC, formatTimeRemaining } from '@/lib/formatters';
 import type { CompetitionRow, CompetitionEntryRow } from '@backend/competitions/data';
 import type { DraftSquadRecord } from '@backend/squad/data';
 import type { Coin } from '@/types';

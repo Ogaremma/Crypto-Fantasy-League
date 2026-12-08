@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { formatUSDC, formatTimeRemaining } from '@/lib/demo-fixtures';
+import { formatUSDC, formatTimeRemaining } from '@/lib/formatters';
 import type { CompetitionRow } from '@backend/competitions/data';
 import { AppHeader } from '@/components/app-header';
 import { cn } from '@/lib/utils';
