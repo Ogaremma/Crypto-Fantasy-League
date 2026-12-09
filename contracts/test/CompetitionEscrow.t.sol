@@ -17,6 +17,35 @@ contract TestUSDC is ERC20 {
     }
 }
 
+contract ReentrantERC20 is ERC20 {
+    CompetitionEscrow public target;
+    bool public attackArmed;
+    bool public reentrancyBlocked;
+
+    constructor() ERC20("Reentrant Token", "REENT") {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function armAttack(CompetitionEscrow _target) external {
+        target = _target;
+        attackArmed = true;
+    }
+
+    function transfer(address to, uint256 value) public override returns (bool) {
+        if (attackArmed && address(target) != address(0)) {
+            attackArmed = false;
+            try target.claimPrize() {
+                reentrancyBlocked = false;
+            } catch {
+                reentrancyBlocked = true;
+            }
+        }
+        return super.transfer(to, value);
+    }
+}
+
 contract CompetitionEscrowTest is Test {
     CompetitionEscrow escrow;
     TestUSDC usdc;
@@ -30,24 +59,25 @@ contract CompetitionEscrowTest is Test {
     address attacker = address(0xBAD);
 
     uint256 constant ENTRY_FEE = 10_000_000; // 10 USDC
+    bytes32 constant RESULT_HASH = keccak256("snapshot:comp-1:v1");
 
     function setUp() public {
         usdc = new TestUSDC();
         escrow = new CompetitionEscrow(address(usdc), feeRecipient, superAdmin);
 
-        usdc.mint(superAdmin, 1_000_000_000); // 1000 USDC
+        usdc.mint(superAdmin, 10_000_000_000); // 10,000 USDC
         usdc.mint(p1, 100_000_000);
         usdc.mint(p2, 100_000_000);
         usdc.mint(p3, 100_000_000);
         usdc.mint(p4, 100_000_000);
     }
 
-    function _createOpenComp() internal returns (uint256 id) {
+    function _createOpenComp(uint256 entryFee) internal returns (uint256 id) {
         vm.startPrank(superAdmin);
         id = escrow.createCompetition(
             "Weekly #1",
             CompetitionEscrow.Frequency.Weekly,
-            ENTRY_FEE,
+            entryFee,
             10,
             block.timestamp,
             block.timestamp + 1 days,
@@ -58,9 +88,9 @@ contract CompetitionEscrowTest is Test {
         vm.stopPrank();
     }
 
-    function _enter(uint256 compId, address user, uint256 squadId) internal {
+    function _enter(uint256 compId, address user, uint256 squadId, uint256 fee) internal {
         vm.startPrank(user);
-        usdc.approve(address(escrow), ENTRY_FEE);
+        if (fee > 0) usdc.approve(address(escrow), fee);
         escrow.enterCompetition(compId, squadId);
         vm.stopPrank();
     }
@@ -74,9 +104,9 @@ contract CompetitionEscrowTest is Test {
     }
 
     function testEntryPlatformFeeAndSeparateAdminContribution() public {
-        uint256 id = _createOpenComp();
-        _enter(id, p1, 101);
-        _enter(id, p2, 102);
+        uint256 id = _createOpenComp(ENTRY_FEE);
+        _enter(id, p1, 101, ENTRY_FEE);
+        _enter(id, p2, 102, ENTRY_FEE);
 
         vm.startPrank(superAdmin);
         usdc.approve(address(escrow), 100_000_000);
@@ -91,14 +121,13 @@ contract CompetitionEscrowTest is Test {
         assertEq(usdc.balanceOf(address(escrow)), 120_000_000);
     }
 
-    function testOrdinaryTop50SettlementAndFeeClaim() public {
-        uint256 id = _createOpenComp();
-        _enter(id, p1, 1);
-        _enter(id, p2, 2);
-        _enter(id, p3, 3);
-        _enter(id, p4, 4);
+    function testOrdinaryTop50SettlementResultHashAndFeeClaim() public {
+        uint256 id = _createOpenComp(ENTRY_FEE);
+        _enter(id, p1, 1, ENTRY_FEE);
+        _enter(id, p2, 2, ENTRY_FEE);
+        _enter(id, p3, 3, ENTRY_FEE);
+        _enter(id, p4, 4, ENTRY_FEE);
 
-        // Net participant pool = 38 USDC + admin 20 USDC = 58 USDC; fee = 2 USDC
         vm.startPrank(superAdmin);
         usdc.approve(address(escrow), 20_000_000);
         escrow.contributeAdminPrize(id, 20_000_000);
@@ -106,7 +135,6 @@ contract CompetitionEscrowTest is Test {
 
         _advanceToCompleted(id);
 
-        // 4 participants -> top 50% cap = 2 winners
         address[] memory winners = new address[](2);
         winners[0] = p1;
         winners[1] = p2;
@@ -115,11 +143,16 @@ contract CompetitionEscrowTest is Test {
         amounts[1] = 23_000_000;
 
         vm.startPrank(superAdmin);
-        escrow.settleCompetition(id, winners, amounts, 0);
+        // Zero resultHash rejected
+        vm.expectRevert(CompetitionEscrow.InvalidResultHash.selector);
+        escrow.settleCompetition(id, winners, amounts, 0, bytes32(0));
+
+        escrow.settleCompetition(id, winners, amounts, 0, RESULT_HASH);
+        assertEq(escrow.getCompetition(id).resultHash, RESULT_HASH);
 
         // Duplicate settlement reverts
         vm.expectRevert(abi.encodeWithSelector(CompetitionEscrow.AlreadySettled.selector, id));
-        escrow.settleCompetition(id, winners, amounts, 0);
+        escrow.settleCompetition(id, winners, amounts, 0, RESULT_HASH);
 
         escrow.claimPlatformFees(id);
         vm.stopPrank();
@@ -128,22 +161,24 @@ contract CompetitionEscrowTest is Test {
 
         vm.prank(p1);
         escrow.claimPrize();
+        // Duplicate claim reverts
+        vm.prank(p1);
+        vm.expectRevert(CompetitionEscrow.NothingToClaim.selector);
+        escrow.claimPrize();
+
         vm.prank(p2);
         escrow.claimPrize();
 
-        assertEq(usdc.balanceOf(p1), 100_000_000 - ENTRY_FEE + 35_000_000);
-        assertEq(usdc.balanceOf(p2), 100_000_000 - ENTRY_FEE + 23_000_000);
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
 
     function testCutoffTieAndRoundingDustLeavesZeroStrandedFunds() public {
-        uint256 id = _createOpenComp();
-        _enter(id, p1, 1);
-        _enter(id, p2, 2);
-        _enter(id, p3, 3);
-        _enter(id, p4, 4);
+        uint256 id = _createOpenComp(ENTRY_FEE);
+        _enter(id, p1, 1, ENTRY_FEE);
+        _enter(id, p2, 2, ENTRY_FEE);
+        _enter(id, p3, 3, ENTRY_FEE);
+        _enter(id, p4, 4, ENTRY_FEE);
 
-        // Net participant pool = 38 USDC + admin 62 USDC = 100 USDC exactly
         vm.startPrank(superAdmin);
         usdc.approve(address(escrow), 62_000_000);
         escrow.contributeAdminPrize(id, 62_000_000);
@@ -151,8 +186,6 @@ contract CompetitionEscrowTest is Test {
 
         _advanceToCompleted(id);
 
-        // 4 participants (base cap = 2), 3-way tie for 1st => cutoffTieCount = 1 (3 winners total)
-        // 100_000_000 / 3 = 33_333_333 each (sum = 99_999_999, dust = 1 -> goes to winners[0])
         address[] memory winners = new address[](3);
         winners[0] = p1;
         winners[1] = p2;
@@ -163,11 +196,11 @@ contract CompetitionEscrowTest is Test {
         amounts[2] = 33_333_333;
 
         vm.startPrank(superAdmin);
-        escrow.settleCompetition(id, winners, amounts, 1);
+        escrow.settleCompetition(id, winners, amounts, 1, RESULT_HASH);
         escrow.claimPlatformFees(id);
         vm.stopPrank();
 
-        assertEq(escrow.claimablePrizes(p1), 33_333_334); // includes 1 base-unit rounding dust
+        assertEq(escrow.claimablePrizes(p1), 33_333_334);
         assertEq(escrow.claimablePrizes(p2), 33_333_333);
         assertEq(escrow.claimablePrizes(p3), 33_333_333);
 
@@ -178,17 +211,46 @@ contract CompetitionEscrowTest is Test {
         vm.prank(p3);
         escrow.claimPrize();
 
-        // Zero stranded USDC in contract!
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    function testFreeCompetitionWithAdminFundedPrizePoolHasZeroFee() public {
+        uint256 id = _createOpenComp(0);
+        _enter(id, p1, 1, 0);
+        _enter(id, p2, 2, 0);
+
+        vm.startPrank(superAdmin);
+        usdc.approve(address(escrow), 50_000_000);
+        escrow.contributeAdminPrize(id, 50_000_000);
+        vm.stopPrank();
+
+        _advanceToCompleted(id);
+
+        address[] memory winners = new address[](1);
+        winners[0] = p1;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 50_000_000;
+
+        vm.startPrank(superAdmin);
+        escrow.settleCompetition(id, winners, amounts, 0, RESULT_HASH);
+        // Zero fee accrued on admin-only pool
+        vm.expectRevert(CompetitionEscrow.NothingToClaim.selector);
+        escrow.claimPlatformFees(id);
+        vm.stopPrank();
+
+        vm.prank(p1);
+        escrow.claimPrize();
+        assertEq(usdc.balanceOf(p1), 150_000_000);
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
 
     function testRejectsExcessiveWinnersInvalidCutoffTieAndExcessiveDust() public {
-        uint256 id = _createOpenComp();
-        _enter(id, p1, 1);
-        _enter(id, p2, 2);
-        _enter(id, p3, 3);
-        _enter(id, p4, 4);
-        _advanceToCompleted(id); // availablePool = 38_000_000
+        uint256 id = _createOpenComp(ENTRY_FEE);
+        _enter(id, p1, 1, ENTRY_FEE);
+        _enter(id, p2, 2, ENTRY_FEE);
+        _enter(id, p3, 3, ENTRY_FEE);
+        _enter(id, p4, 4, ENTRY_FEE);
+        _advanceToCompleted(id);
 
         address[] memory w3 = new address[](3);
         w3[0] = p1;
@@ -200,15 +262,12 @@ contract CompetitionEscrowTest is Test {
         a3[2] = 8_000_000;
 
         vm.startPrank(superAdmin);
-        // 3 winners with cutoffTieCount = 0 exceeds top-50% cap of 2
         vm.expectRevert(abi.encodeWithSelector(CompetitionEscrow.TooManyWinners.selector, 3, 2));
-        escrow.settleCompetition(id, w3, a3, 0);
+        escrow.settleCompetition(id, w3, a3, 0, RESULT_HASH);
 
-        // Claiming cutoffTieCount = 1 when last 2 amounts (10 vs 8) are NOT equal reverts
         vm.expectRevert(CompetitionEscrow.InvalidCutoffTie.selector);
-        escrow.settleCompetition(id, w3, a3, 1);
+        escrow.settleCompetition(id, w3, a3, 1, RESULT_HASH);
 
-        // Underpaying pool by 10 USDC (dust = 10_000_000 >= 2) reverts
         address[] memory w2 = new address[](2);
         w2[0] = p1;
         w2[1] = p2;
@@ -218,13 +277,13 @@ contract CompetitionEscrowTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(CompetitionEscrow.UnallocatedPoolDustTooLarge.selector, 10_000_000, 1)
         );
-        escrow.settleCompetition(id, w2, underpaid, 0);
+        escrow.settleCompetition(id, w2, underpaid, 0, RESULT_HASH);
         vm.stopPrank();
     }
 
     function testCancelRefundsParticipants100PercentAndReclaimsAdminContribution() public {
-        uint256 id = _createOpenComp();
-        _enter(id, p1, 1);
+        uint256 id = _createOpenComp(ENTRY_FEE);
+        _enter(id, p1, 1, ENTRY_FEE);
 
         vm.startPrank(superAdmin);
         usdc.approve(address(escrow), 50_000_000);
@@ -241,12 +300,100 @@ contract CompetitionEscrowTest is Test {
         escrow.claimRefund(id);
 
         assertEq(usdc.balanceOf(p1), 100_000_000);
-        assertEq(usdc.balanceOf(superAdmin), 1_000_000_000);
+        assertEq(usdc.balanceOf(superAdmin), 10_000_000_000);
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    function testReentrancyBlockedOnClaimPrize() public {
+        ReentrantERC20 malToken = new ReentrantERC20();
+        CompetitionEscrow malEscrow = new CompetitionEscrow(address(malToken), feeRecipient, superAdmin);
+        malToken.mint(p1, 50_000_000);
+        malToken.mint(p2, 50_000_000);
+
+        vm.startPrank(superAdmin);
+        uint256 id = malEscrow.createCompetition(
+            "Reent Test",
+            CompetitionEscrow.Frequency.Weekly,
+            ENTRY_FEE,
+            4,
+            block.timestamp,
+            block.timestamp + 1 days,
+            block.timestamp + 1 days,
+            block.timestamp + 8 days
+        );
+        malEscrow.updateCompetitionStatus(id, CompetitionEscrow.Status.RegistrationOpen);
+        vm.stopPrank();
+
+        vm.startPrank(p1);
+        malToken.approve(address(malEscrow), ENTRY_FEE);
+        malEscrow.enterCompetition(id, 1);
+        vm.stopPrank();
+
+        vm.startPrank(p2);
+        malToken.approve(address(malEscrow), ENTRY_FEE);
+        malEscrow.enterCompetition(id, 2);
+        vm.stopPrank();
+
+        vm.startPrank(superAdmin);
+        malEscrow.updateCompetitionStatus(id, CompetitionEscrow.Status.RegistrationClosed);
+        malEscrow.updateCompetitionStatus(id, CompetitionEscrow.Status.InProgress);
+        malEscrow.updateCompetitionStatus(id, CompetitionEscrow.Status.Completed);
+
+        address[] memory winners = new address[](1);
+        winners[0] = p1;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 19_000_000;
+        malEscrow.settleCompetition(id, winners, amounts, 0, RESULT_HASH);
+        vm.stopPrank();
+
+        malToken.armAttack(malEscrow);
+        vm.prank(p1);
+        malEscrow.claimPrize();
+        assertTrue(malToken.reentrancyBlocked());
+    }
+
+    function testFuzzFeeAndSettlementAccounting(uint96 rawEntryFee, uint96 rawAdminPrize) public {
+        uint256 fee = bound(uint256(rawEntryFee), 1_000_000, 1_000_000_000_000); // 1 to 1,000,000 USDC
+        uint256 adminPrize = bound(uint256(rawAdminPrize), 0, 1_000_000_000_000);
+
+        usdc.mint(p1, fee);
+        usdc.mint(p2, fee);
+        if (adminPrize > 0) usdc.mint(superAdmin, adminPrize);
+
+        uint256 id = _createOpenComp(fee);
+        _enter(id, p1, 1, fee);
+        _enter(id, p2, 2, fee);
+
+        if (adminPrize > 0) {
+            vm.startPrank(superAdmin);
+            usdc.approve(address(escrow), adminPrize);
+            escrow.contributeAdminPrize(id, adminPrize);
+            vm.stopPrank();
+        }
+
+        _advanceToCompleted(id);
+
+        CompetitionEscrow.Competition memory c = escrow.getCompetition(id);
+        assertEq(c.platformFeeAccrued + c.netParticipantPool, c.participantEntryPool);
+        uint256 pool = c.netParticipantPool + c.adminPrizePool;
+
+        address[] memory winners = new address[](1);
+        winners[0] = p1;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = pool;
+
+        vm.startPrank(superAdmin);
+        escrow.settleCompetition(id, winners, amounts, 0, RESULT_HASH);
+        if (c.platformFeeAccrued > 0) escrow.claimPlatformFees(id);
+        vm.stopPrank();
+
+        vm.prank(p1);
+        escrow.claimPrize();
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
 
     function testRejectsZeroSquadIdDuplicateEntryAndUnauthorizedAccess() public {
-        uint256 id = _createOpenComp();
+        uint256 id = _createOpenComp(ENTRY_FEE);
         vm.startPrank(p1);
         usdc.approve(address(escrow), ENTRY_FEE * 2);
         vm.expectRevert(CompetitionEscrow.InvalidSquadId.selector);

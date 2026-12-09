@@ -2,6 +2,7 @@ export const PROTECTED_PATH_PREFIXES = [
   '/dashboard',
   '/build-squad',
   '/entries',
+  '/wallet',
   '/settings',
   '/onboarding',
   '/admin',

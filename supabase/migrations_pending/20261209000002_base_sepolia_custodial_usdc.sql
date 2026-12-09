@@ -466,4 +466,306 @@ $$;
 REVOKE ALL ON FUNCTION public.request_usdc_withdrawal(UUID, TEXT, BIGINT, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.request_usdc_withdrawal(UUID, TEXT, BIGINT, BOOLEAN, TEXT) TO service_role;
 
+-- ---------------------------------------------------------------------------
+-- 5) User Deposit Addresses (public address only — NEVER stores private keys)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.usdc_deposit_addresses (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  chain_id INTEGER NOT NULL DEFAULT 84532 CHECK (chain_id = 84532),
+  deposit_address TEXT NOT NULL UNIQUE CHECK (deposit_address ~ '^0x[a-fA-F0-9]{40}$'),
+  key_provider TEXT NOT NULL DEFAULT 'kms_pending',
+  derivation_ref TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.usdc_deposit_addresses ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "usdc_deposit_addresses_owner_select" ON public.usdc_deposit_addresses;
+CREATE POLICY "usdc_deposit_addresses_owner_select" ON public.usdc_deposit_addresses
+  FOR SELECT USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "usdc_deposit_addresses_service_all" ON public.usdc_deposit_addresses;
+CREATE POLICY "usdc_deposit_addresses_service_all" ON public.usdc_deposit_addresses
+  FOR ALL USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
+
+-- ---------------------------------------------------------------------------
+-- 6) Release / Confirm Withdrawal + Reserve Competition Entry + Reconciliation
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.release_usdc_withdrawal_reservation(
+  p_withdrawal_id UUID,
+  p_failure_reason TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller_role TEXT := coalesce(auth.role(), current_setting('request.jwt.claim.role', true), '');
+  v_w public.usdc_withdrawals%ROWTYPE;
+  v_avail_acc UUID;
+  v_pend_acc UUID;
+  v_avail_bal BIGINT;
+  v_pend_bal BIGINT;
+  v_journal_id UUID;
+BEGIN
+  IF v_caller_role <> 'service_role' AND auth.role() IS NOT NULL THEN
+    RAISE EXCEPTION 'Not authorized' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT * INTO v_w FROM public.usdc_withdrawals WHERE id = p_withdrawal_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Withdrawal not found' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_w.status IN ('confirmed', 'failed', 'cancelled') THEN
+    RETURN v_w.settlement_journal_entry_id;
+  END IF;
+
+  v_avail_acc := public.ensure_usdc_account('user_available', v_w.user_id, NULL);
+  v_pend_acc := public.ensure_usdc_account('withdrawal_pending', v_w.user_id, NULL);
+
+  IF v_avail_acc < v_pend_acc THEN
+    SELECT balance_base_units INTO v_avail_bal FROM public.usdc_accounts WHERE id = v_avail_acc FOR UPDATE;
+    SELECT balance_base_units INTO v_pend_bal FROM public.usdc_accounts WHERE id = v_pend_acc FOR UPDATE;
+  ELSE
+    SELECT balance_base_units INTO v_pend_bal FROM public.usdc_accounts WHERE id = v_pend_acc FOR UPDATE;
+    SELECT balance_base_units INTO v_avail_bal FROM public.usdc_accounts WHERE id = v_avail_acc FOR UPDATE;
+  END IF;
+
+  IF v_pend_bal < v_w.amount_base_units THEN
+    RAISE EXCEPTION 'Pending withdrawal balance inconsistency' USING ERRCODE = '22023';
+  END IF;
+
+  v_pend_bal := v_pend_bal - v_w.amount_base_units;
+  v_avail_bal := v_avail_bal + v_w.amount_base_units;
+
+  INSERT INTO public.usdc_journal_entries (entry_type, idempotency_key, chain_id, metadata)
+  VALUES (
+    'withdrawal_released',
+    'withdraw_release:' || v_w.id::text,
+    84532,
+    jsonb_build_object('withdrawalId', v_w.id, 'reason', coalesce(p_failure_reason, 'Withdrawal failed'))
+  )
+  RETURNING id INTO v_journal_id;
+
+  INSERT INTO public.usdc_ledger_lines (journal_entry_id, account_id, direction, amount_base_units, balance_after_base_units)
+  VALUES
+    (v_journal_id, v_pend_acc, 'debit', v_w.amount_base_units, v_pend_bal),
+    (v_journal_id, v_avail_acc, 'credit', v_w.amount_base_units, v_avail_bal);
+
+  UPDATE public.usdc_accounts SET balance_base_units = v_pend_bal, updated_at = now() WHERE id = v_pend_acc;
+  UPDATE public.usdc_accounts SET balance_base_units = v_avail_bal, updated_at = now() WHERE id = v_avail_acc;
+
+  UPDATE public.usdc_withdrawals
+  SET status = 'failed',
+      failure_reason = coalesce(nullif(trim(p_failure_reason), ''), 'Withdrawal failed'),
+      settlement_journal_entry_id = v_journal_id,
+      updated_at = now()
+  WHERE id = v_w.id;
+
+  RETURN v_journal_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_usdc_withdrawal_reservation(UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_usdc_withdrawal_reservation(UUID, TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.confirm_usdc_withdrawal(
+  p_withdrawal_id UUID,
+  p_tx_hash TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller_role TEXT := coalesce(auth.role(), current_setting('request.jwt.claim.role', true), '');
+  v_w public.usdc_withdrawals%ROWTYPE;
+  v_pend_acc UUID;
+  v_ext_acc UUID;
+  v_pend_bal BIGINT;
+  v_ext_bal BIGINT;
+  v_journal_id UUID;
+BEGIN
+  IF v_caller_role <> 'service_role' AND auth.role() IS NOT NULL THEN
+    RAISE EXCEPTION 'Not authorized' USING ERRCODE = '42501';
+  END IF;
+  IF p_tx_hash IS NULL OR p_tx_hash !~ '^0x[a-fA-F0-9]{64}$' THEN
+    RAISE EXCEPTION 'Valid 32-byte confirmed tx_hash is required' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_w FROM public.usdc_withdrawals WHERE id = p_withdrawal_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Withdrawal not found' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_w.status = 'confirmed' THEN
+    RETURN v_w.settlement_journal_entry_id;
+  END IF;
+  IF v_w.status IN ('failed', 'cancelled') THEN
+    RAISE EXCEPTION 'Cannot confirm a failed or cancelled withdrawal' USING ERRCODE = '22023';
+  END IF;
+
+  v_pend_acc := public.ensure_usdc_account('withdrawal_pending', v_w.user_id, NULL);
+  v_ext_acc := public.ensure_usdc_account('external_chain_settlement', NULL, NULL);
+
+  IF v_pend_acc < v_ext_acc THEN
+    SELECT balance_base_units INTO v_pend_bal FROM public.usdc_accounts WHERE id = v_pend_acc FOR UPDATE;
+    SELECT balance_base_units INTO v_ext_bal FROM public.usdc_accounts WHERE id = v_ext_acc FOR UPDATE;
+  ELSE
+    SELECT balance_base_units INTO v_ext_bal FROM public.usdc_accounts WHERE id = v_ext_acc FOR UPDATE;
+    SELECT balance_base_units INTO v_pend_bal FROM public.usdc_accounts WHERE id = v_pend_acc FOR UPDATE;
+  END IF;
+
+  IF v_pend_bal < v_w.amount_base_units THEN
+    RAISE EXCEPTION 'Pending withdrawal balance inconsistency' USING ERRCODE = '22023';
+  END IF;
+
+  v_pend_bal := v_pend_bal - v_w.amount_base_units;
+  v_ext_bal := v_ext_bal + v_w.amount_base_units;
+
+  INSERT INTO public.usdc_journal_entries (entry_type, idempotency_key, tx_hash, chain_id, metadata)
+  VALUES (
+    'withdrawal_confirmed',
+    'withdraw_confirm:' || v_w.id::text,
+    lower(p_tx_hash),
+    84532,
+    jsonb_build_object('withdrawalId', v_w.id, 'destination', v_w.destination_address)
+  )
+  RETURNING id INTO v_journal_id;
+
+  INSERT INTO public.usdc_ledger_lines (journal_entry_id, account_id, direction, amount_base_units, balance_after_base_units)
+  VALUES
+    (v_journal_id, v_pend_acc, 'debit', v_w.amount_base_units, v_pend_bal),
+    (v_journal_id, v_ext_acc, 'credit', v_w.amount_base_units, v_ext_bal);
+
+  UPDATE public.usdc_accounts SET balance_base_units = v_pend_bal, updated_at = now() WHERE id = v_pend_acc;
+  UPDATE public.usdc_accounts SET balance_base_units = v_ext_bal, updated_at = now() WHERE id = v_ext_acc;
+
+  UPDATE public.usdc_withdrawals
+  SET status = 'confirmed',
+      tx_hash = lower(p_tx_hash),
+      settlement_journal_entry_id = v_journal_id,
+      updated_at = now()
+  WHERE id = v_w.id;
+
+  RETURN v_journal_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.confirm_usdc_withdrawal(UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.confirm_usdc_withdrawal(UUID, TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reconcile_usdc_treasury(p_onchain_treasury_base_units BIGINT)
+RETURNS TABLE (
+  total_user_available BIGINT,
+  total_user_reserved BIGINT,
+  total_competition_pools BIGINT,
+  total_withdrawal_pending BIGINT,
+  total_liabilities BIGINT,
+  onchain_treasury BIGINT,
+  delta_base_units BIGINT,
+  is_solvent BOOLEAN
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller_role TEXT := coalesce(auth.role(), current_setting('request.jwt.claim.role', true), '');
+  v_avail BIGINT := 0;
+  v_res BIGINT := 0;
+  v_pools BIGINT := 0;
+  v_pend BIGINT := 0;
+  v_liab BIGINT := 0;
+BEGIN
+  IF v_caller_role <> 'service_role' AND auth.role() IS NOT NULL THEN
+    RAISE EXCEPTION 'Not authorized' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT coalesce(sum(balance_base_units), 0) INTO v_avail FROM public.usdc_accounts WHERE account_type = 'user_available';
+  SELECT coalesce(sum(balance_base_units), 0) INTO v_res FROM public.usdc_accounts WHERE account_type = 'user_reserved';
+  SELECT coalesce(sum(balance_base_units), 0) INTO v_pools FROM public.usdc_accounts WHERE account_type IN ('competition_entry_pool', 'competition_admin_pool');
+  SELECT coalesce(sum(balance_base_units), 0) INTO v_pend FROM public.usdc_accounts WHERE account_type = 'withdrawal_pending';
+
+  v_liab := v_avail + v_res + v_pools + v_pend;
+
+  RETURN QUERY SELECT
+    v_avail,
+    v_res,
+    v_pools,
+    v_pend,
+    v_liab,
+    p_onchain_treasury_base_units,
+    p_onchain_treasury_base_units - v_liab,
+    (p_onchain_treasury_base_units >= v_liab);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.reconcile_usdc_treasury(BIGINT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.reconcile_usdc_treasury(BIGINT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.get_my_usdc_wallet()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_avail BIGINT := 0;
+  v_res BIGINT := 0;
+  v_pend BIGINT := 0;
+  v_deposit_addr TEXT := NULL;
+  v_withdrawals JSONB;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT coalesce(balance_base_units, 0) INTO v_avail
+  FROM public.usdc_accounts WHERE account_type = 'user_available' AND owner_user_id = v_uid;
+
+  SELECT coalesce(balance_base_units, 0) INTO v_res
+  FROM public.usdc_accounts WHERE account_type = 'user_reserved' AND owner_user_id = v_uid;
+
+  SELECT coalesce(balance_base_units, 0) INTO v_pend
+  FROM public.usdc_accounts WHERE account_type = 'withdrawal_pending' AND owner_user_id = v_uid;
+
+  SELECT deposit_address INTO v_deposit_addr
+  FROM public.usdc_deposit_addresses WHERE user_id = v_uid;
+
+  SELECT coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', w.id,
+        'destinationAddress', w.destination_address,
+        'amountBaseUnits', w.amount_base_units::text,
+        'status', w.status,
+        'txHash', w.tx_hash,
+        'failureReason', w.failure_reason,
+        'createdAt', w.created_at
+      ) ORDER BY w.created_at DESC
+    ),
+    '[]'::jsonb
+  ) INTO v_withdrawals
+  FROM (
+    SELECT * FROM public.usdc_withdrawals WHERE user_id = v_uid ORDER BY created_at DESC LIMIT 25
+  ) w;
+
+  RETURN jsonb_build_object(
+    'userId', v_uid,
+    'chainId', 84532,
+    'availableBaseUnits', coalesce(v_avail, 0)::text,
+    'reservedBaseUnits', coalesce(v_res, 0)::text,
+    'withdrawalPendingBaseUnits', coalesce(v_pend, 0)::text,
+    'depositAddress', v_deposit_addr,
+    'withdrawals', v_withdrawals
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_my_usdc_wallet() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_my_usdc_wallet() TO authenticated, service_role;
+
 COMMIT;

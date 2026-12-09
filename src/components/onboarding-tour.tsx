@@ -1,56 +1,137 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 
-type Step = {
+export type GuideStep = {
   id: string;
   route: string;
+  routeLabel: string;
   target: string;
   title: string;
   content: string;
 };
 
-const STORAGE_KEY = "cfl_tour_completed_v1";
-const STEPS: Step[] = [
-  { id: "build-nav", route: "/dashboard", target: "tour-build-squad", title: "Let’s build your squad", content: "Start here to create your 5-coin lineup." },
-  { id: "categories", route: "/build-squad", target: "tour-categories", title: "Pick one coin per category", content: "Choose one coin each from L1, L2, DeFi, Gaming and RWA." },
-  { id: "budget", route: "/build-squad", target: "tour-budget", title: "Stay within 700 FP", content: "Your total squad cost must fit the fantasy budget." },
-  { id: "captain", route: "/build-squad", target: "tour-captain-anchor", title: "Choose your captain", content: "Select a captain in your squad for a 2× score multiplier." },
-  { id: "review", route: "/build-squad", target: "tour-review", title: "Review your squad", content: "Check your lineup and save it before entering a competition." },
-  { id: "compete", route: "/competitions", target: "tour-competitions", title: "Competitions and leaderboard", content: "Enter an open competition, then track results on the leaderboard." },
+const STORAGE_COMPLETED_KEY = 'cfl_tour_completed_v1';
+const STORAGE_PENDING_KEY = 'cfl_tour_pending';
+const STORAGE_ACTIVE_KEY = 'cfl_tour_active_v2';
+const STORAGE_STEP_KEY = 'cfl_tour_step_v2';
+
+export const GUIDE_STEPS: GuideStep[] = [
+  {
+    id: 'build-nav',
+    route: '/dashboard',
+    routeLabel: 'Dashboard',
+    target: 'tour-build-squad',
+    title: "Let's build your squad",
+    content:
+      'Start here to create a flexible lineup (up to 20 eligible cryptocurrencies) within your 700 FP starting budget.',
+  },
+  {
+    id: 'categories',
+    route: '/build-squad',
+    routeLabel: 'Squad Builder',
+    target: 'tour-categories',
+    title: 'Explore eligible cryptocurrencies',
+    content:
+      'Search and filter active assets by name, symbol, category, or market-cap rank. Stablecoins and wrapped duplicates are excluded.',
+  },
+  {
+    id: 'budget',
+    route: '/build-squad',
+    routeLabel: 'Squad Builder',
+    target: 'tour-budget',
+    title: 'Stay within your 700 FP budget',
+    content:
+      'Character salaries are calculated from market capitalization, not token unit price. Your FP budget is strictly separate from Performance Points and USDC.',
+  },
+  {
+    id: 'captain',
+    route: '/build-squad',
+    routeLabel: 'Squad Builder',
+    target: 'tour-captain-anchor',
+    title: 'Choose starters, reserves & your 2× captain',
+    content:
+      'Only starting characters score points; substitutes act as reserves (0 pts). Pick a starting Captain for a 2× performance multiplier.',
+  },
+  {
+    id: 'review',
+    route: '/build-squad',
+    routeLabel: 'Squad Builder',
+    target: 'tour-review',
+    title: 'Review and save your squad',
+    content:
+      'Verify your real lineup, starters/reserves, and 2× captain, then click Save Squad before entering a competition. Your saved squad is never overwritten by this guide.',
+  },
+  {
+    id: 'compete',
+    route: '/competitions',
+    routeLabel: 'Competitions',
+    target: 'tour-competitions',
+    title: 'Enter competitions & climb the leaderboard',
+    content:
+      'Join an open weekly or daily competition to lock an immutable blind-draft squad snapshot, then track rankings on the leaderboard.',
+  },
 ];
 
 function getTarget(id: string): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
   return document.getElementById(id);
 }
 
 export function markTourPending() {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(STORAGE_KEY);
-  window.localStorage.setItem("cfl_tour_pending", "1");
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(STORAGE_COMPLETED_KEY);
+  window.localStorage.setItem(STORAGE_PENDING_KEY, '1');
 }
 
 export function markTourDone() {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEY, "1");
-  window.localStorage.removeItem("cfl_tour_pending");
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(STORAGE_COMPLETED_KEY, '1');
+  window.localStorage.removeItem(STORAGE_PENDING_KEY);
+  window.localStorage.removeItem(STORAGE_ACTIVE_KEY);
+  window.localStorage.removeItem(STORAGE_STEP_KEY);
+}
+
+export function clearTourActiveState() {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(STORAGE_PENDING_KEY);
+  window.localStorage.removeItem(STORAGE_ACTIVE_KEY);
+  window.localStorage.removeItem(STORAGE_STEP_KEY);
 }
 
 export function shouldAutoStartTour(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.localStorage.getItem("cfl_tour_pending") === "1" && window.localStorage.getItem(STORAGE_KEY) !== "1";
+  if (typeof window === 'undefined') return false;
+  return (
+    window.localStorage.getItem(STORAGE_PENDING_KEY) === '1' &&
+    window.localStorage.getItem(STORAGE_COMPLETED_KEY) !== '1'
+  );
+}
+
+function readPersistedStepIndex(): number {
+  if (typeof window === 'undefined') return 0;
+  const raw = Number(window.localStorage.getItem(STORAGE_STEP_KEY));
+  if (Number.isInteger(raw) && raw >= 0 && raw < GUIDE_STEPS.length) return raw;
+  return 0;
 }
 
 export function useOnboardingTour() {
   const replay = useCallback(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.setItem("cfl_tour_pending", "1");
-    window.dispatchEvent(new Event("cfl-tour-start"));
+    if (typeof window === 'undefined') return;
+    window.localStorage.removeItem(STORAGE_COMPLETED_KEY);
+    window.localStorage.setItem(STORAGE_PENDING_KEY, '1');
+    window.localStorage.setItem(STORAGE_ACTIVE_KEY, '1');
+    window.localStorage.setItem(STORAGE_STEP_KEY, '0');
+    window.dispatchEvent(new Event('cfl-tour-start'));
   }, []);
   return { replay };
 }
+
+type SquadReviewMeta = {
+  count: number;
+  saved: boolean;
+  valid: boolean;
+};
 
 export function OnboardingTour() {
   const router = useRouter();
@@ -58,139 +139,346 @@ export function OnboardingTour() {
   const [open, setOpen] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
-  const [missingTarget, setMissingTarget] = useState(false);
-  const rafRef = useRef<number | null>(null);
+  const [searchingTarget, setSearchingTarget] = useState(false);
+  const [targetNotFound, setTargetNotFound] = useState(false);
+  const [squadMeta, setSquadMeta] = useState<SquadReviewMeta | null>(null);
+  const [justSavedSquad, setJustSavedSquad] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const scrolledStepRef = useRef<string | null>(null);
 
-  const step = STEPS[stepIndex];
-  const progress = useMemo(() => `${stepIndex + 1} / ${STEPS.length}`, [stepIndex]);
+  const step = GUIDE_STEPS[stepIndex];
+  const progress = useMemo(() => `${stepIndex + 1} / ${GUIDE_STEPS.length}`, [stepIndex]);
+
+  const persistStep = useCallback((idx: number) => {
+    setStepIndex(idx);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_ACTIVE_KEY, '1');
+      window.localStorage.setItem(STORAGE_STEP_KEY, String(idx));
+    }
+  }, []);
 
   const close = useCallback((finish = false) => {
     setOpen(false);
-    setMissingTarget(false);
     setTargetRect(null);
-    if (finish) markTourDone();
-    else window.localStorage.removeItem("cfl_tour_pending");
+    setSearchingTarget(false);
+    setTargetNotFound(false);
+    setJustSavedSquad(false);
+    scrolledStepRef.current = null;
+    if (finish) {
+      markTourDone();
+    } else {
+      clearTourActiveState();
+    }
   }, []);
 
-  const syncTarget = useCallback(() => {
+  const readReviewMetaFromDom = useCallback(() => {
+    const el = getTarget('tour-review');
+    if (!el) {
+      setSquadMeta(null);
+      return;
+    }
+    const count = Number(el.getAttribute('data-squad-count') ?? '0');
+    const saved = el.getAttribute('data-squad-saved') === 'true';
+    const valid = el.getAttribute('data-squad-valid') === 'true';
+    setSquadMeta({ count: Number.isFinite(count) ? count : 0, saved, valid });
+  }, []);
+
+  const measureTarget = useCallback(
+    (allowScroll = false): boolean => {
+      if (!open || !step) return false;
+      if (pathname !== step.route) {
+        setTargetRect(null);
+        setTargetNotFound(false);
+        return false;
+      }
+      const el = getTarget(step.target);
+      if (!el) {
+        setTargetRect(null);
+        return false;
+      }
+
+      if (allowScroll && scrolledStepRef.current !== `${step.id}:${pathname}`) {
+        scrolledStepRef.current = `${step.id}:${pathname}`;
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+        }
+      }
+
+      setTargetNotFound(false);
+      setSearchingTarget(false);
+      setTargetRect(el.getBoundingClientRect());
+      if (step.id === 'review') readReviewMetaFromDom();
+      return true;
+    },
+    [open, pathname, step, readReviewMetaFromDom]
+  );
+
+  // Resume active tour across page refreshes or auto-start on dashboard
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.localStorage.getItem(STORAGE_COMPLETED_KEY) === '1') return;
+
+    if (window.localStorage.getItem(STORAGE_ACTIVE_KEY) === '1') {
+      const savedIdx = readPersistedStepIndex();
+      setStepIndex(savedIdx);
+      setOpen(true);
+      return;
+    }
+
+    if (pathname === '/dashboard' && shouldAutoStartTour()) {
+      window.localStorage.removeItem(STORAGE_PENDING_KEY);
+      persistStep(0);
+      setOpen(true);
+    }
+  }, [pathname, persistStep]);
+
+  // Explicit replay event listener
+  useEffect(() => {
+    const onReplay = () => {
+      if (typeof window === 'undefined') return;
+      window.localStorage.removeItem(STORAGE_PENDING_KEY);
+      scrolledStepRef.current = null;
+      setJustSavedSquad(false);
+      persistStep(0);
+      setOpen(true);
+      if (pathname !== GUIDE_STEPS[0].route) {
+        router.push(GUIDE_STEPS[0].route);
+      }
+    };
+    window.addEventListener('cfl-tour-start', onReplay);
+    return () => window.removeEventListener('cfl-tour-start', onReplay);
+  }, [pathname, persistStep, router]);
+
+  // Listen for real squad save confirmation on Step 5
+  useEffect(() => {
+    const onSaved = () => {
+      setJustSavedSquad(true);
+      readReviewMetaFromDom();
+    };
+    window.addEventListener('cfl-squad-saved', onSaved);
+    return () => window.removeEventListener('cfl-squad-saved', onSaved);
+  }, [readReviewMetaFromDom]);
+
+  // Navigate automatically when current step lives on another route
+  useEffect(() => {
     if (!open || !step) return;
     if (pathname !== step.route) {
       setTargetRect(null);
-      setMissingTarget(false);
-      return;
+      setTargetNotFound(false);
+      setSearchingTarget(true);
+      router.push(step.route);
     }
-    const el = getTarget(step.target);
-    if (!el) {
-      setTargetRect(null);
-      setMissingTarget(true);
-      return;
-    }
-    setMissingTarget(false);
-    setTargetRect(el.getBoundingClientRect());
-    el.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [open, pathname, step]);
+  }, [open, step, pathname, router]);
 
+  // Observe DOM mutations & wait cleanly for client-rendered targets after route transitions
   useEffect(() => {
-    if (pathname === "/dashboard" && shouldAutoStartTour()) {
-      window.localStorage.removeItem("cfl_tour_pending");
-      setStepIndex(0);
-      setOpen(true);
-    }
-  }, [pathname]);
+    if (!open || !step) return;
+    const updateViewport = () => setIsMobileViewport(window.innerWidth < 640);
+    updateViewport();
 
-  useEffect(() => {
-    const onReplay = () => {
-      if (shouldAutoStartTour()) {
-        window.localStorage.removeItem("cfl_tour_pending");
-        setStepIndex(0);
-        setOpen(true);
+    if (pathname !== step.route) return;
+
+    setSearchingTarget(true);
+    setTargetNotFound(false);
+
+    let settled = measureTarget(true);
+    const observer = new MutationObserver(() => {
+      if (measureTarget(!settled)) {
+        settled = true;
       }
-    };
-    window.addEventListener("cfl-tour-start", onReplay);
-    return () => window.removeEventListener("cfl-tour-start", onReplay);
-  }, []);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
 
-  useEffect(() => {
-    if (!open) return;
-    syncTarget();
-    const onResize = () => syncTarget();
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onResize, true);
-    const t = window.setTimeout(syncTarget, 250);
-    rafRef.current = window.requestAnimationFrame(syncTarget);
+    const retryInterval = window.setInterval(() => {
+      if (measureTarget(!settled)) {
+        settled = true;
+      }
+    }, 150);
+
+    const giveUpTimer = window.setTimeout(() => {
+      if (!measureTarget(false)) {
+        setSearchingTarget(false);
+        setTargetNotFound(true);
+      }
+    }, 2500);
+
+    const onLayout = () => {
+      updateViewport();
+      measureTarget(false);
+    };
+    window.addEventListener('resize', onLayout);
+    window.addEventListener('scroll', onLayout, true);
+
     return () => {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onResize, true);
-      window.clearTimeout(t);
-      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      observer.disconnect();
+      window.clearInterval(retryInterval);
+      window.clearTimeout(giveUpTimer);
+      window.removeEventListener('resize', onLayout);
+      window.removeEventListener('scroll', onLayout, true);
     };
-  }, [open, stepIndex, pathname, syncTarget]);
+  }, [open, step, pathname, measureTarget]);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [open, close]);
 
   const goNext = useCallback(() => {
-    if (stepIndex >= STEPS.length - 1) {
+    if (stepIndex >= GUIDE_STEPS.length - 1) {
       close(true);
       return;
     }
-    const next = STEPS[stepIndex + 1];
-    setStepIndex(stepIndex + 1);
-    if (pathname !== next.route) router.push(next.route);
-  }, [close, pathname, router, stepIndex]);
+    const nextIdx = stepIndex + 1;
+    setJustSavedSquad(false);
+    scrolledStepRef.current = null;
+    persistStep(nextIdx);
+    if (pathname !== GUIDE_STEPS[nextIdx].route) {
+      router.push(GUIDE_STEPS[nextIdx].route);
+    }
+  }, [close, pathname, persistStep, router, stepIndex]);
 
   const goBack = useCallback(() => {
     if (stepIndex === 0) return;
-    const prev = STEPS[stepIndex - 1];
-    setStepIndex(stepIndex - 1);
-    if (pathname !== prev.route) router.push(prev.route);
-  }, [pathname, router, stepIndex]);
+    const prevIdx = stepIndex - 1;
+    setJustSavedSquad(false);
+    scrolledStepRef.current = null;
+    persistStep(prevIdx);
+    if (pathname !== GUIDE_STEPS[prevIdx].route) {
+      router.push(GUIDE_STEPS[prevIdx].route);
+    }
+  }, [pathname, persistStep, router, stepIndex]);
 
-  useEffect(() => {
-    if (!open || !step) return;
-    if (pathname !== step.route) router.push(step.route);
-  }, [open, step, pathname, router]);
+  const handleFocusSaveButton = () => {
+    const saveBtn = getTarget('tour-save-squad');
+    if (saveBtn) {
+      if (typeof saveBtn.scrollIntoView === 'function') {
+        saveBtn.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+      }
+      saveBtn.focus();
+    }
+  };
 
   if (!open || !step) return null;
 
-  const tooltipStyle: React.CSSProperties = targetRect
-    ? {
-        top: Math.min(window.innerHeight - 220, Math.max(16, targetRect.bottom + 12)),
-        left: Math.min(window.innerWidth - 340, Math.max(16, targetRect.left)),
-      }
-    : { bottom: 24, right: 24 };
+  const tooltipStyle: React.CSSProperties = isMobileViewport
+    ? { bottom: 16, left: 16, right: 16 }
+    : targetRect
+      ? {
+          top: Math.min(window.innerHeight - 260, Math.max(16, targetRect.bottom + 14)),
+          left: Math.min(window.innerWidth - 360, Math.max(16, targetRect.left)),
+        }
+      : { bottom: 24, right: 24 };
 
   return (
     <div aria-live="polite">
-      <div className="fixed inset-0 z-[70] bg-black/35" onClick={() => close(false)} />
+      {/* Non-blocking highlight ring so the user can interact directly with real controls (e.g. Save Squad) */}
       {targetRect && (
         <div
-          className="fixed z-[71] rounded-xl border-2 border-white/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] pointer-events-none"
-          style={{ top: targetRect.top - 6, left: targetRect.left - 6, width: targetRect.width + 12, height: targetRect.height + 12 }}
+          data-testid="tour-highlight"
+          className="pointer-events-none fixed z-[71] rounded-xl border-2 border-[var(--color-accent)] shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] transition-all duration-200"
+          style={{
+            top: Math.max(4, targetRect.top - 6),
+            left: Math.max(4, targetRect.left - 6),
+            width: targetRect.width + 12,
+            height: targetRect.height + 12,
+          }}
         />
       )}
-      <div className="fixed z-[72] w-[min(320px,calc(100vw-2rem))] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-4 shadow-2xl" style={tooltipStyle} role="dialog" aria-modal="true" aria-label="Onboarding tour">
+
+      <div
+        className="fixed z-[72] w-auto rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-bg-primary)] p-4 shadow-2xl sm:w-[340px]"
+        style={tooltipStyle}
+        role="dialog"
+        aria-label="Onboarding guide"
+      >
         <div className="mb-2 flex items-center justify-between gap-3">
-          <span className="text-xs font-semibold text-[var(--color-text-muted)]">GUIDE {progress}</span>
-          <button onClick={() => close(false)} className="text-xs text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]">Skip</button>
+          <span className="text-xs font-semibold tracking-wide text-[var(--color-text-muted)]">
+            GUIDE {progress}
+          </span>
+          <button
+            type="button"
+            onClick={() => close(false)}
+            className="text-xs text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
+          >
+            Skip
+          </button>
         </div>
+
         <h3 className="text-base font-semibold text-[var(--color-text-primary)]">{step.title}</h3>
-        <p className="mt-1 text-sm text-[var(--color-text-secondary)]">{step.content}</p>
-        {missingTarget && pathname === step.route && (
-          <p className="mt-2 text-xs text-[var(--color-warning)]">This step isn’t available on this screen yet. You can continue.</p>
-        )}
-        {pathname !== step.route && (
-          <p className="mt-2 text-xs text-[var(--color-text-muted)]">Taking you to the right screen…</p>
-        )}
+        <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-secondary)]">{step.content}</p>
+
+        {/* Contextual real-squad guidance on Step 5 (Review & Save) */}
+        {step.id === 'review' && pathname === step.route && !targetNotFound && squadMeta ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2.5 text-xs">
+            {justSavedSquad || (squadMeta.saved && squadMeta.count > 0) ? (
+              <p className="font-medium text-[var(--color-positive)]">
+                {justSavedSquad
+                  ? 'Squad saved! You are ready to enter a competition.'
+                  : `Saved lineup detected (${squadMeta.count} coin${squadMeta.count === 1 ? '' : 's'}). Edit anytime or continue.`}
+              </p>
+            ) : squadMeta.count === 0 ? (
+              <p className="text-[var(--color-warning)]">
+                No assets selected yet. Pick at least one eligible coin and a starting captain, then click Save Squad.
+              </p>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--color-text-secondary)]">
+                  {squadMeta.count} coin{squadMeta.count === 1 ? '' : 's'} selected — save your lineup now.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleFocusSaveButton}
+                  className="shrink-0 font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Save Squad
+                </button>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {pathname !== step.route || searchingTarget ? (
+          <p className="mt-2 text-xs text-[var(--color-text-muted)]">
+            Opening {step.routeLabel}…
+          </p>
+        ) : null}
+
+        {targetNotFound && pathname === step.route ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-2.5 text-xs text-[var(--color-text-secondary)]">
+            <p>Could not locate this section yet (the page may still be loading or require sign-in).</p>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetNotFound(false);
+                router.push(step.route);
+              }}
+              className="mt-1.5 font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              Reload {step.routeLabel}
+            </button>
+          </div>
+        ) : null}
+
         <div className="mt-4 flex items-center justify-between gap-2">
-          <button onClick={goBack} disabled={stepIndex === 0} className="btn-ghost btn-sm disabled:opacity-40">Back</button>
+          <button
+            type="button"
+            onClick={goBack}
+            disabled={stepIndex === 0}
+            className="btn-ghost btn-sm disabled:opacity-40"
+          >
+            Back
+          </button>
           <div className="flex gap-2">
-            <button onClick={() => close(true)} className="btn-outline btn-sm">Finish</button>
-            <button onClick={goNext} className="btn-primary btn-sm">{stepIndex === STEPS.length - 1 ? "Done" : "Next"}</button>
+            <button type="button" onClick={() => close(true)} className="btn-outline btn-sm">
+              Finish
+            </button>
+            <button type="button" onClick={goNext} className="btn-primary btn-sm">
+              {stepIndex === GUIDE_STEPS.length - 1 ? 'Done' : 'Next'}
+            </button>
           </div>
         </div>
       </div>

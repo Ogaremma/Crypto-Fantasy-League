@@ -1,7 +1,18 @@
 import 'server-only';
 
 import { getMarketDataProvider } from './providers/coingecko';
-import type { MarketAsset, MarketCatalogueQuery } from './types';
+import { MarketDataCache } from './cache';
+import type { MarketAsset, MarketCatalogueQuery, MarketCatalogueResult } from './types';
+
+const catalogueCache = new MarketDataCache<MarketCatalogueResult>({
+  freshTtlMs: 60_000,
+  maxStaleMs: 15 * 60_000,
+  maxEntries: 100,
+});
+
+export function clearMarketCatalogueCache(): void {
+  catalogueCache.clear();
+}
 import { calculateFpPrice, DEFAULT_FP_PRICING_CONFIG, FP_PRICING_VERSION, type FpPricingConfig } from '@/lib/fp-pricing';
 import { isStablecoinAsset } from '@/lib/stablecoins';
 import {
@@ -61,6 +72,7 @@ export type CatalogueResult = {
   provider: string;
   pricingVersion: string;
   screeningDisclaimer: string;
+  isStale?: boolean;
 };
 
 export type CatalogueConfig = {
@@ -136,7 +148,22 @@ export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<C
     perPage: Math.min(config.maxAssetsPerPage, Math.max(1, query.perPage || 25)),
     page: Math.max(1, query.page || 1),
   };
-  const result = await provider.listAssets(safeQuery);
+  const cacheKey = JSON.stringify({
+    s: safeQuery.search ?? '',
+    c: safeQuery.category ?? '',
+    p: safeQuery.page,
+    pp: safeQuery.perPage,
+    o: safeQuery.sort,
+  });
+  let result: MarketCatalogueResult;
+  let isStale = false;
+  if (process.env.NODE_ENV === 'test') {
+    result = await provider.listAssets(safeQuery);
+  } else {
+    const cached = await catalogueCache.getOrFetch(cacheKey, () => provider.listAssets(safeQuery));
+    result = cached.value;
+    isStale = cached.isStale;
+  }
   const { unique } = deduplicateMarketAssets(
     result.assets.filter((a) => !(config.excludeStablecoins && isStablecoin(a)))
   );
@@ -171,6 +198,7 @@ export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<C
     provider: result.provider,
     pricingVersion: FP_PRICING_VERSION,
     screeningDisclaimer: AUTOMATED_SCREENING_DISCLAIMER,
+    isStale,
   };
 }
 

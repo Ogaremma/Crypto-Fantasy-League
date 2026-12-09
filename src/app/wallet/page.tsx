@@ -3,6 +3,9 @@ import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
 import { loadPointsWalletForCurrentUser, type PointsWalletSnapshot } from '@backend/wallet/data';
 import { loadFpWalletForCurrentUser, type FpWalletLedgerRow } from '@backend/fp-wallet/service';
+import { loadCustodialUsdcWalletForCurrentUser } from '@backend/custodial-usdc/service';
+import { formatUSDC } from '@/lib/formatters';
+import { BASE_SEPOLIA_USDC_ADDRESS } from '@/lib/custodial-usdc';
 import { AppHeader } from '@/components/app-header';
 import { BackButton } from '@/components/back-button';
 import { cn } from '@/lib/utils';
@@ -33,20 +36,11 @@ export default async function WalletPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect('/login?next=/wallet');
 
-  const [fpWallet, pointsWallet, walletAccountRes] = await Promise.all([
+  const [fpWallet, pointsWallet, custodialUsdc] = await Promise.all([
     loadFpWalletForCurrentUser(),
     loadPointsWalletForCurrentUser(),
-    supabase
-      .from('wallet_accounts')
-      .select('address,status,chain_id')
-      .eq('user_id', user.id)
-      .maybeSingle(),
+    loadCustodialUsdcWalletForCurrentUser(),
   ]);
-
-  const walletAccount = walletAccountRes.data;
-  const hasConnectedWallet = Boolean(
-    walletAccount && walletAccount.status === 'ready' && walletAccount.address
-  );
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -162,48 +156,86 @@ export default async function WalletPage() {
             </div>
           </section>
 
-          {/* 2. USDC Wallet (Honest Status — Never Fabricated) */}
+          {/* 2. Custodial Inbuilt USDC Wallet (Base Sepolia ONLY — Signing Disabled Until KMS Ready) */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="section-title">USDC Wallet (Base Sepolia)</h2>
+              <h2 className="section-title">Custodial USDC Account (Base Sepolia)</h2>
               <span className="text-xs text-[var(--color-text-muted)]">
-                Paid competitions disabled · Never confused with FP
+                Chain ID 84532 · Paid competitions &amp; withdrawals currently disabled
               </span>
             </div>
 
-            <div className="card-glass p-4 sm:p-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                    Wallet Status
-                  </div>
-                  <div className="text-lg font-semibold text-[var(--color-text-primary)]">
-                    {hasConnectedWallet ? 'Connected' : 'Wallet not connected'}
-                  </div>
-                  {hasConnectedWallet && walletAccount?.address ? (
-                    <div className="mt-1 truncate font-mono text-xs text-[var(--color-text-secondary)]">
-                      {walletAccount.address}
-                    </div>
-                  ) : (
-                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                      No verified wallet address is associated with this account yet.
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                    Verified On-Chain USDC Balance
-                  </div>
-                  <div className="text-lg font-semibold text-[var(--color-text-secondary)]">
-                    {hasConnectedWallet ? 'Unavailable' : 'Wallet not connected'}
-                  </div>
-                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                    {hasConnectedWallet
-                      ? 'On-chain USDC balance sync is not yet enabled (distinct from a 0 USDC balance).'
-                      : 'USDC balances are only displayed from a verified on-chain source.'}
-                  </p>
-                </div>
+            {custodialUsdc.error ? (
+              <div className="card-glass border-[var(--color-negative)] p-4 text-sm text-[var(--color-negative)]">
+                {custodialUsdc.error}
               </div>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-3 sm:gap-4">
+              <div className="card-glass p-4 sm:p-5">
+                <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                  Available USDC
+                </div>
+                <div className="font-mono text-xl font-bold text-[var(--color-text-primary)] sm:text-2xl">
+                  {custodialUsdc.schemaAvailable
+                    ? `${formatUSDC(custodialUsdc.availableBaseUnits)} USDC`
+                    : 'Unavailable'}
+                </div>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  {custodialUsdc.schemaAvailable
+                    ? 'Verified on-chain balance ready for entry or withdrawal'
+                    : 'Custodial USDC ledger is not enabled yet (distinct from 0 USDC)'}
+                </p>
+              </div>
+              <div className="card-glass p-4 sm:p-5">
+                <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                  Reserved USDC
+                </div>
+                <div className="font-mono text-xl font-bold text-[var(--color-text-primary)] sm:text-2xl">
+                  {custodialUsdc.schemaAvailable
+                    ? `${formatUSDC(custodialUsdc.reservedBaseUnits)} USDC`
+                    : 'Unavailable'}
+                </div>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">Locked for active paid entries</p>
+              </div>
+              <div className="card-glass p-4 sm:p-5">
+                <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                  Pending Withdrawal
+                </div>
+                <div className="font-mono text-xl font-bold text-[var(--color-text-primary)] sm:text-2xl">
+                  {custodialUsdc.schemaAvailable
+                    ? `${formatUSDC(custodialUsdc.withdrawalPendingBaseUnits)} USDC`
+                    : 'Unavailable'}
+                </div>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  Automated signing disabled pending isolated KMS worker
+                </p>
+              </div>
+            </div>
+
+            <div className="card-glass p-4 sm:p-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+              <p className="font-semibold text-[var(--color-text-primary)]">
+                How inbuilt custodial Base Sepolia USDC deposits work (no MetaMask connection required):
+              </p>
+              <p className="mt-1.5">
+                {custodialUsdc.depositAddress ? (
+                  <>
+                    Send Base Sepolia native USDC (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>) from
+                    any external wallet to your assigned deposit address:{' '}
+                    <span className="font-mono font-semibold text-[var(--color-text-primary)]">
+                      {custodialUsdc.depositAddress}
+                    </span>
+                    . Deposits credit automatically after 12 on-chain confirmations.
+                  </>
+                ) : (
+                  <>
+                    Deposit address provisioning and automated withdrawals are currently disabled while the platform
+                    runs free-entry competitions. When enabled on Base Sepolia (Chain ID 84532), each account receives a
+                    dedicated deposit address for native USDC (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>)
+                    verified directly on-chain.
+                  </>
+                )}
+              </p>
             </div>
           </section>
 

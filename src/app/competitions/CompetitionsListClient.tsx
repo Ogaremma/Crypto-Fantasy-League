@@ -77,6 +77,7 @@ export default function CompetitionsListClient({
             </div>
           )}
 
+          <section id="tour-competitions">
           <div className="mb-6 flex flex-wrap gap-2">
             {(['all', 'open', 'live', 'upcoming', 'daily', 'weekly'] as Tab[]).map((tab) => (
               <button key={tab} onClick={() => setActiveTab(tab)} className={cn('min-h-[38px] rounded-lg px-3.5 py-2 text-sm font-medium transition-colors sm:px-4', activeTab === tab ? 'bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]' : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]')}>
@@ -134,6 +135,7 @@ export default function CompetitionsListClient({
               <button onClick={() => setActiveTab('all')} className="btn-secondary">View All Competitions</button>
             </div>
           )}
+          </section>
         </div>
       </main>
     </div>

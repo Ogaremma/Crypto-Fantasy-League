@@ -58,6 +58,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         uint256 netParticipantPool;   // 95% of participantEntryPool
         uint256 adminPrizePool;       // 0% fee admin contributions
         uint256 totalDistributed;
+        bytes32 resultHash;           // immutable keccak256 commitment to finalized scoring snapshot
         bool platformFeeClaimed;
     }
 
@@ -100,7 +101,8 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
     event CompetitionSettled(
         uint256 indexed competitionId,
         uint256 winnerCount,
-        uint256 totalDistributed
+        uint256 totalDistributed,
+        bytes32 indexed resultHash
     );
     event PrizeAllocated(uint256 indexed competitionId, address indexed winner, uint256 amount);
     event PrizeClaimed(address indexed winner, uint256 amount);
@@ -128,6 +130,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
     error PayoutExceedsPool(uint256 requested, uint256 available);
     error TooManyWinners(uint256 provided, uint256 maxAllowed);
     error InvalidCutoffTie();
+    error InvalidResultHash();
     error UnallocatedPoolDustTooLarge(uint256 dust, uint256 maxAllowedDust);
     error NothingToClaim();
     error RefundNotAvailable(uint256 competitionId);
@@ -199,6 +202,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
             netParticipantPool: 0,
             adminPrizePool: 0,
             totalDistributed: 0,
+            resultHash: bytes32(0),
             platformFeeClaimed: false
         });
 
@@ -297,12 +301,14 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         uint256 competitionId,
         address[] calldata winners,
         uint256[] calldata amounts,
-        uint256 cutoffTieCount
+        uint256 cutoffTieCount,
+        bytes32 resultHash
     ) external onlyRole(SETTLER_ROLE) nonReentrant whenNotPaused {
         Competition storage comp = _competitions[competitionId];
         if (comp.id == 0) revert CompetitionNotFound(competitionId);
         if (comp.status == Status.Settled) revert AlreadySettled(competitionId);
         if (comp.status != Status.Completed) revert InvalidStatusTransition(comp.status, Status.Settled);
+        if (resultHash == bytes32(0)) revert InvalidResultHash();
         if (winners.length == 0 || winners.length != amounts.length) revert InvalidSettlementInput();
         if (comp.currentParticipants == 0) revert InvalidSettlementInput();
 
@@ -355,10 +361,11 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         }
 
         comp.totalDistributed = availablePool;
+        comp.resultHash = resultHash;
         comp.status = Status.Settled;
 
         emit CompetitionStatusUpdated(competitionId, Status.Completed, Status.Settled);
-        emit CompetitionSettled(competitionId, winners.length, availablePool);
+        emit CompetitionSettled(competitionId, winners.length, availablePool, resultHash);
     }
 
     /// @notice Pull-based prize withdrawal for settled competition winners.

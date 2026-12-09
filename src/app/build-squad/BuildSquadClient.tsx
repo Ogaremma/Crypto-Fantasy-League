@@ -67,6 +67,9 @@ export default function BuildSquadClient({
     if (state.ok && state.squadId) {
       setSquadId(state.squadId);
       setLocalError(null);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cfl-squad-saved', { detail: { squadId: state.squadId } }));
+      }
     }
   }, [state]);
 
@@ -221,7 +224,7 @@ export default function BuildSquadClient({
           {state.message && <div className={cn('card-glass mb-6 p-4 text-sm leading-relaxed', state.ok ? 'border-[var(--color-positive)] text-[var(--color-positive)]' : 'border-[var(--color-negative)] text-[var(--color-negative)]')} role="status">{state.message}{state.ok && state.savedAt ? <span className="text-[var(--color-text-tertiary)]"> (saved {new Date(state.savedAt).toLocaleString()})</span> : null}</div>}
           {localError && <div className="card-glass mb-6 border-[var(--color-negative)] p-4 text-sm leading-relaxed text-[var(--color-negative)]" role="alert">{localError}</div>}
 
-          <div className="card-glass mb-6 p-4 sm:p-5">
+          <div id="tour-budget" className="card-glass mb-6 p-4 sm:p-5">
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -250,7 +253,7 @@ export default function BuildSquadClient({
 
           <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
             <div className="min-w-0">
-              <div className="card-glass mb-6 p-4 sm:p-5">
+              <div id="tour-categories" className="card-glass mb-6 p-4 sm:p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div className="min-w-0 flex-1">
                     <label className="mb-2 block text-sm font-medium text-[var(--color-text-primary)]" htmlFor="catalogue-search">Search live market catalogue</label>
@@ -310,7 +313,7 @@ export default function BuildSquadClient({
                 </div>
               </div>
 
-              <div className="mb-4">
+              <div id="tour-captain-anchor" className="mb-4">
                 <label className="mb-2 block text-sm font-medium text-[var(--color-text-primary)]" htmlFor="coin-search">Filter selected/available coins</label>
                 <input id="coin-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter by name, symbol, or category" className="input w-full" />
               </div>
@@ -348,7 +351,13 @@ export default function BuildSquadClient({
               </div>
             </div>
 
-            <div className="card-glass h-fit p-4 sm:p-5 lg:sticky lg:top-24">
+            <div
+              id="tour-review"
+              data-squad-count={selectedCoinIds.length}
+              data-squad-saved={squadId ? 'true' : 'false'}
+              data-squad-valid={isComplete && validation.isValid ? 'true' : 'false'}
+              className="card-glass h-fit p-4 sm:p-5 lg:sticky lg:top-24"
+            >
               <h2 className="mb-3 font-semibold text-[var(--color-text-primary)]">Selected Squad</h2>
               {selectedCoinIds.length === 0 ? (
                 <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">No coins selected yet. Add coins until your budget is used how you want.</p>
@@ -397,7 +406,7 @@ export default function BuildSquadClient({
                 <div className="flex justify-between gap-2"><span className="text-[var(--color-text-tertiary)]">Starters / Reserves</span><span className="font-mono text-[var(--color-text-primary)]">{validation.starterCount} / {validation.substituteCount}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-[var(--color-text-tertiary)]">Captain</span><span className="truncate text-[var(--color-text-primary)]">{coins.find(c => c.id === captainCoinId)?.symbol ?? 'None'}</span></div>
               </div>
-              <button type="button" onClick={onSave} disabled={!canSave} className={cn('btn-primary mt-4 w-full', (!canSave) && 'opacity-60 cursor-not-allowed')}>{isPending ? 'Saving...' : squadId ? 'Update Squad' : 'Save Squad'}</button>
+              <button id="tour-save-squad" type="button" onClick={onSave} disabled={!canSave} className={cn('btn-primary mt-4 w-full', (!canSave) && 'opacity-60 cursor-not-allowed')}>{isPending ? 'Saving...' : squadId ? 'Update Squad' : 'Save Squad'}</button>
               <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-muted)]">{isComplete && validation.isValid ? 'Squad is valid and ready to save.' : 'Select coins within budget and choose a captain.'}</p>
             </div>
           </div>
