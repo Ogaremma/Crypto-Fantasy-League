@@ -2,22 +2,27 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { UserCompetitionEntryRecord } from '@backend/entries/data';
 import { formatCompetitionStatus } from '@/lib/competitions/lifecycle';
-import { formatUSDC } from '@/lib/formatters';
+import { formatUSDC, formatUtcTimestamp, safeParseBigInt } from '@/lib/formatters';
 import { AppHeader } from '@/components/app-header';
+import { BackButton } from '@/components/back-button';
 import { cn } from '@/lib/utils';
 
 type Tab = 'all' | 'active' | 'completed';
 
 export function EntriesClient({
-  entries,
+  entries: rawEntries,
   error,
 }: {
   entries: UserCompetitionEntryRecord[];
   error: string | null;
 }) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>('all');
+  const [retrying, setRetrying] = useState(false);
+  const entries = Array.isArray(rawEntries) ? rawEntries : [];
 
   const filteredEntries = entries.filter((entry) => {
     if (activeTab === 'active') {
@@ -31,12 +36,22 @@ export function EntriesClient({
     return true;
   });
 
+  const handleRetry = () => {
+    setRetrying(true);
+    router.refresh();
+    setTimeout(() => setRetrying(false), 600);
+  };
+
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
       <AppHeader active="entries" />
 
       <main className="py-6 sm:pt-8 sm:pb-16">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-3">
+            <BackButton fallbackHref="/dashboard" label="Back to Dashboard" />
+          </div>
+
           <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h1 className="page-title mb-1">My Entries</h1>
@@ -55,8 +70,16 @@ export function EntriesClient({
           </div>
 
           {error ? (
-            <div className="card-glass mb-6 border-[var(--color-negative)] p-4 text-sm text-[var(--color-negative)]">
-              {error}
+            <div className="card-glass mb-6 flex flex-col gap-3 border-[var(--color-negative)] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-[var(--color-negative)]">{error}</p>
+              <button
+                type="button"
+                onClick={handleRetry}
+                disabled={retrying}
+                className="btn-outline btn-sm shrink-0"
+              >
+                {retrying ? 'Retrying...' : 'Retry'}
+              </button>
             </div>
           ) : null}
 
@@ -114,7 +137,8 @@ export function EntriesClient({
           ) : (
             <div className="space-y-4">
               {filteredEntries.map((entry) => {
-                const fee = BigInt(entry.entryFeeBaseUnits || '0');
+                const fee = safeParseBigInt(entry.entryFeeBaseUnits);
+                const hasScore = typeof entry.finalScore === 'number' && Number.isFinite(entry.finalScore);
                 return (
                   <article key={entry.id} className="card-glass p-4 sm:p-6">
                     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -131,7 +155,7 @@ export function EntriesClient({
                           {entry.competitionName}
                         </Link>
                         <p className="mt-1 text-xs text-[var(--color-text-tertiary)]">
-                          Entered {new Date(entry.createdAt).toLocaleString()} ·{' '}
+                          Entered {formatUtcTimestamp(entry.createdAt)} ·{' '}
                           {fee === 0n ? 'Free entry' : `${formatUSDC(fee)} USDC`}
                         </p>
                       </div>
@@ -140,8 +164,8 @@ export function EntriesClient({
                         {entry.finalRank !== null ? (
                           <span className="badge-success font-mono">Rank #{entry.finalRank}</span>
                         ) : null}
-                        {entry.finalScore !== null ? (
-                          <span className="badge-accent font-mono">{entry.finalScore.toFixed(2)} pts</span>
+                        {hasScore ? (
+                          <span className="badge-accent font-mono">{entry.finalScore!.toFixed(2)} pts</span>
                         ) : null}
                       </div>
                     </div>
@@ -150,12 +174,15 @@ export function EntriesClient({
                       <div className="border-t border-[var(--color-border)] pt-4">
                         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-secondary)]">
                           <span>
-                            Locked Snapshot: <strong className="text-[var(--color-text-primary)]">{entry.squad.name ?? 'Competition Squad'}</strong>
+                            Locked Snapshot:{' '}
+                            <strong className="text-[var(--color-text-primary)]">
+                              {entry.squad.name ?? 'Competition Squad'}
+                            </strong>
                           </span>
                           <span className="font-mono">{entry.squad.totalFp} FP</span>
                         </div>
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          {entry.squad.coins.map((coin) => (
+                          {(entry.squad.coins ?? []).map((coin) => (
                             <div
                               key={coin.coinId}
                               className="rounded-lg bg-[var(--color-bg-secondary)] p-2.5 text-xs"

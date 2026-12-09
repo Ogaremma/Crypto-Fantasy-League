@@ -77,6 +77,7 @@ describe('4-Tier Role Hierarchy & Security Controls', () => {
       }).allowed
     ).toBe(true);
 
+    // Founding Super Admin CANNOT be demoted even by the other Founding Super Admin
     expect(
       authorizeRoleChange({
         actorId: SUPER_1,
@@ -86,6 +87,18 @@ describe('4-Tier Role Hierarchy & Security Controls', () => {
         nextRole: 'admin',
         remainingSuperAdmins: 2,
       }).allowed
+    ).toBe(false);
+
+    // Founding Super Admin CAN appoint and revoke a non-founding Super Admin
+    expect(
+      authorizeRoleChange({
+        actorId: SUPER_1,
+        actorRole: 'super_admin',
+        targetUserId: USER_1,
+        currentTargetRole: 'super_admin',
+        nextRole: 'admin',
+        remainingSuperAdmins: 3,
+      }).allowed
     ).toBe(true);
 
     // Last super_admin cannot be demoted
@@ -93,7 +106,7 @@ describe('4-Tier Role Hierarchy & Security Controls', () => {
       authorizeRoleChange({
         actorId: SUPER_1,
         actorRole: 'super_admin',
-        targetUserId: SUPER_2,
+        targetUserId: USER_1,
         currentTargetRole: 'super_admin',
         nextRole: 'admin',
         remainingSuperAdmins: 1,

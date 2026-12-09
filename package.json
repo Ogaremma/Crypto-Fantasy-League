@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
+    "contracts:install": "cd contracts && forge install foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-git",
     "contracts:build": "forge build",
     "contracts:test": "forge test",
     "contracts:clean": "forge clean"

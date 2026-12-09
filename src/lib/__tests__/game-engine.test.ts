@@ -36,7 +36,7 @@ import {
 import { runScoringBacktestSuite } from '../scoring-backtest';
 import type { Coin } from '@/types';
 
-const UUID_SUPER = '11111111-1111-4111-8111-111111111111';
+const UUID_SUPER = '899067cc-69f8-4ab8-9918-6cb2ba001e70'; // Founding Super Admin
 const UUID_ADMIN = '22222222-2222-4222-8222-222222222222';
 const UUID_USER1 = '33333333-3333-4333-8333-333333333333';
 const UUID_USER2 = '44444444-4444-4444-8444-444444444444';

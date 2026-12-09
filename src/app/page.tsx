@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { AppHeader } from '@/components/app-header';
+import { MarketPulse } from '@/components/market-pulse';
 
 const STEPS = [
   {
@@ -28,6 +29,7 @@ export default function HomePage() {
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)]">
       <AppHeader variant="landing" />
+      <MarketPulse compact />
 
       <section className="relative overflow-hidden border-b border-white/10">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.06),transparent_55%)]" aria-hidden="true" />
@@ -46,16 +48,16 @@ export default function HomePage() {
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:mt-10 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <Link href="/signup" className="btn-primary btn-lg w-full justify-center shadow-[0_0_0_1px_rgba(255,255,255,0.06)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(0,0,0,0.25)] active:translate-y-0 sm:w-auto sm:min-w-[160px]">
-                Start Playing
+                Sign Up Free
               </Link>
-              <a href="#preview" className="btn-outline btn-lg w-full justify-center transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/[0.04] active:translate-y-0 sm:w-auto sm:min-w-[160px]">
-                Explore the game
-              </a>
+              <Link href="/login" className="btn-outline btn-lg w-full justify-center transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/[0.04] active:translate-y-0 sm:w-auto sm:min-w-[140px]">
+                Log In
+              </Link>
             </div>
             <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2.5 text-sm text-[var(--color-text-muted)] sm:mt-12 sm:gap-x-8 sm:gap-y-3">
-              <span className="flex items-center gap-2"><span className="font-medium text-[var(--color-text-primary)]">5</span> coins per squad</span>
-              <span className="flex items-center gap-2"><span className="font-medium text-[var(--color-text-primary)]">700</span> FP budget</span>
+              <span className="flex items-center gap-2"><span className="font-medium text-[var(--color-text-primary)]">700</span> FP starting budget</span>
               <span className="flex items-center gap-2"><span className="font-medium text-[var(--color-text-primary)]">2×</span> captain multiplier</span>
+              <span className="flex items-center gap-2"><span className="font-medium text-[var(--color-text-primary)]">Weekly</span> blind-draft contests</span>
             </div>
           </div>
 
@@ -63,9 +65,9 @@ export default function HomePage() {
             <div className="rounded-[24px] border border-white/10 bg-white/[0.03] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.35)] backdrop-blur-md sm:rounded-[28px] sm:p-7">
               <div className="mb-5 flex flex-col gap-4 border-b border-white/10 pb-5 sm:mb-6 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--color-text-muted)] sm:text-xs">Squad preview</p>
-                  <h2 className="mt-1.5 text-xl font-semibold tracking-tight sm:mt-2 sm:text-2xl">Your lineup</h2>
-                  <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-tertiary)]">A clean view of the game before you enter.</p>
+                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--color-text-muted)] sm:text-xs">Illustrative product preview</p>
+                  <h2 className="mt-1.5 text-xl font-semibold tracking-tight sm:mt-2 sm:text-2xl">Sample 700 FP lineup</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-tertiary)]">Example squad showing market-cap salaries and captain boost.</p>
                 </div>
                 <div className="self-start rounded-2xl border border-white/10 bg-black/20 px-4 py-2.5 sm:px-4 sm:py-3 sm:text-right">
                   <p className="text-[11px] uppercase tracking-wider text-[var(--color-text-muted)]">Budget used</p>

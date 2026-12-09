@@ -2,38 +2,24 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireAdminProfile } from '@backend/auth/guards';
-import {
-  executeAdminFpAward,
-  lookupUserForAdminFpAward,
-  type AdminFpRecipientLookup,
-  type FpWalletLedgerRow,
-} from '@backend/fp-wallet/service';
+import { verifyAdminSelectionToken } from '@backend/admin/selection-token';
+import { executeAdminFpAward } from '@backend/fp-wallet/service';
 
-export type LookupFpRecipientState = {
-  ok: boolean;
-  user: AdminFpRecipientLookup | null;
-  error: string | null;
+export type SafeAdminFpAwardReceipt = {
+  ledgerEntryId: string;
+  recipientLabel: string;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  createdAt: string;
 };
 
 export type SubmitAdminFpAwardState = {
   ok: boolean;
   message: string | null;
   error: string | null;
-  ledgerEntry: FpWalletLedgerRow | null;
+  receipt: SafeAdminFpAwardReceipt | null;
 };
-
-export async function lookupFpRecipientAction(
-  _prev: LookupFpRecipientState,
-  formData: FormData
-): Promise<LookupFpRecipientState> {
-  await requireAdminProfile();
-  const userId = String(formData.get('userId') ?? '').trim();
-  const { user, error } = await lookupUserForAdminFpAward(userId);
-  if (error || !user) {
-    return { ok: false, user: null, error: error ?? 'User not found.' };
-  }
-  return { ok: true, user, error: null };
-}
 
 export async function submitAdminFpAwardAction(
   _prev: SubmitAdminFpAwardState,
@@ -41,7 +27,7 @@ export async function submitAdminFpAwardAction(
 ): Promise<SubmitAdminFpAwardState> {
   const { profile } = await requireAdminProfile();
 
-  const recipientId = String(formData.get('recipientId') ?? '').trim();
+  const selectionToken = String(formData.get('selectionToken') ?? '').trim();
   const amountRaw = String(formData.get('amountFp') ?? '').trim();
   const reason = String(formData.get('reason') ?? '').trim();
   const confirmed = String(formData.get('confirmed') ?? '') === 'true';
@@ -51,7 +37,17 @@ export async function submitAdminFpAwardAction(
       ok: false,
       message: null,
       error: 'Please review and confirm the FP award before submitting.',
-      ledgerEntry: null,
+      receipt: null,
+    };
+  }
+
+  const verified = verifyAdminSelectionToken(selectionToken, profile.id);
+  if (!verified.valid) {
+    return {
+      ok: false,
+      message: null,
+      error: verified.reason,
+      receipt: null,
     };
   }
 
@@ -59,7 +55,7 @@ export async function submitAdminFpAwardAction(
   const result = await executeAdminFpAward({
     actorId: profile.id,
     actorRole: profile.role,
-    recipientId,
+    recipientId: verified.targetUserId,
     amountFp,
     reason,
   });
@@ -69,7 +65,7 @@ export async function submitAdminFpAwardAction(
       ok: false,
       message: null,
       error: result.error,
-      ledgerEntry: null,
+      receipt: null,
     };
   }
 
@@ -81,6 +77,13 @@ export async function submitAdminFpAwardAction(
     ok: true,
     message: `Awarded +${result.ledgerEntry.delta} FP successfully.`,
     error: null,
-    ledgerEntry: result.ledgerEntry,
+    receipt: {
+      ledgerEntryId: result.ledgerEntry.id,
+      recipientLabel: verified.username ? `@${verified.username}` : 'Selected user',
+      delta: result.ledgerEntry.delta,
+      balanceAfter: result.ledgerEntry.balanceAfter,
+      reason: result.ledgerEntry.reason,
+      createdAt: result.ledgerEntry.createdAt,
+    },
   };
 }

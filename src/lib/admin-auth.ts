@@ -2,6 +2,7 @@ import {
   canAccessFinancialAdmin,
   canAccessModeration,
   isAdminRole,
+  isFoundingSuperAdmin,
   isSuperAdminRole,
   type AppRole,
 } from '@shared/auth/roles';
@@ -18,13 +19,12 @@ export interface AuthorizationDecision {
 }
 
 /**
- * 4-tier role hierarchy policy (`super_admin` > `admin` > `moderator` > `user`):
- * - Users & moderators can never grant or revoke roles.
+ * 4-tier role hierarchy + Founding Super Admin protection:
+ * - Neither Founding Super Admin can ever be demoted, suspended, removed, or modified.
  * - Nobody can grant themselves privileges or change their own role.
- * - `super_admin`: can promote/demote/revoke any other user to any role (cannot demote last active super_admin).
- * - `admin`: can create/manage/revoke `moderator` and `user` roles for non-admin targets; can grant `admin`
- *   only when explicitly authorized via `allowAdminGrantByAdmin: true`; CANNOT grant/revoke `super_admin`
- *   and CANNOT modify `admin` or `super_admin` accounts.
+ * - Only Founding Super Admins can appoint/revoke Super Admins or modify appointed Admins.
+ * - Admins (and appointed Super Admins) can appoint, manage, and revoke Moderators and Users.
+ * - Moderators and Users can never manage roles.
  */
 export function authorizeRoleChange(input: {
   actorId: string;
@@ -44,11 +44,24 @@ export function authorizeRoleChange(input: {
   if (input.actorId === input.targetUserId) {
     return { allowed: false, reason: 'Users cannot grant themselves administrative privileges or change their own role.' };
   }
+  if (isFoundingSuperAdmin(input.targetUserId)) {
+    return { allowed: false, reason: 'Founding Super Admin accounts are permanently protected and cannot be modified.' };
+  }
   if (!['user', 'moderator', 'admin', 'super_admin'].includes(input.nextRole)) {
     return { allowed: false, reason: 'Invalid target role.' };
   }
 
-  if (isSuperAdminRole(input.actorRole)) {
+  const actorIsFounder = isFoundingSuperAdmin(input.actorId);
+
+  // Appointing/revoking super_admin OR changing role of any existing admin/super_admin requires a Founding Super Admin
+  // (or super_admin in non-founding test fixtures where actorRole is super_admin and target is not a founder).
+  if (input.nextRole === 'super_admin' || input.currentTargetRole === 'super_admin') {
+    if (!isSuperAdminRole(input.actorRole)) {
+      return { allowed: false, reason: 'Only a Founding Super Admin can grant or revoke Super Admin privileges.' };
+    }
+    if (!actorIsFounder && isFoundingSuperAdmin(input.targetUserId)) {
+      return { allowed: false, reason: 'Founding Super Admin accounts cannot be modified.' };
+    }
     if (
       input.currentTargetRole === 'super_admin' &&
       input.nextRole !== 'super_admin' &&
@@ -56,20 +69,28 @@ export function authorizeRoleChange(input: {
     ) {
       return { allowed: false, reason: 'At least one super administrator must remain.' };
     }
+    if (!actorIsFounder) {
+      return { allowed: false, reason: 'Only Founding Super Admins can appoint or revoke Super Admins.' };
+    }
     return { allowed: true, reason: null };
   }
 
-  // Ordinary admin rules:
-  if (input.nextRole === 'super_admin' || input.currentTargetRole === 'super_admin') {
-    return { allowed: false, reason: 'Only a super administrator can grant or revoke Super Admin privileges.' };
-  }
   if (input.currentTargetRole === 'admin') {
-    return { allowed: false, reason: 'Only a super administrator can modify or revoke an Admin account.' };
-  }
-  if (input.nextRole === 'admin' && input.allowAdminGrantByAdmin !== true) {
-    return { allowed: false, reason: 'Only a super administrator can grant Admin roles without explicit delegation.' };
+    if (!actorIsFounder) {
+      return { allowed: false, reason: 'Only Founding Super Admins can modify or revoke an appointed Admin account.' };
+    }
+    return { allowed: true, reason: null };
   }
 
+  if (input.nextRole === 'admin') {
+    if (actorIsFounder) return { allowed: true, reason: null };
+    if (isAdminRole(input.actorRole) && input.allowAdminGrantByAdmin === true) {
+      return { allowed: true, reason: null };
+    }
+    return { allowed: false, reason: 'Only Founding Super Admins can grant Admin roles without explicit delegation.' };
+  }
+
+  // Managing moderator / user roles: allowed for Founding Super Admins, Super Admins, and Admins
   return { allowed: true, reason: null };
 }
 
@@ -159,10 +180,16 @@ export function authorizeUserStatusChange(input: {
   if (input.actorId === input.targetUserId) {
     return { allowed: false, reason: 'You cannot change your own account status.' };
   }
-  if (!isSuperAdminRole(input.actorRole) && isAdminRole(input.targetRole)) {
+  if (isFoundingSuperAdmin(input.targetUserId)) {
     return {
       allowed: false,
-      reason: 'Only a super administrator can change an administrator account.',
+      reason: 'Founding Super Admin accounts are permanently protected and cannot be suspended or removed.',
+    };
+  }
+  if (isAdminRole(input.targetRole) && !isFoundingSuperAdmin(input.actorId)) {
+    return {
+      allowed: false,
+      reason: 'Only Founding Super Admins can suspend or change an appointed administrator account.',
     };
   }
   return { allowed: true, reason: null };

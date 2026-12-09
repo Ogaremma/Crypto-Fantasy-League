@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAdminProfile } from '@backend/auth/guards';
 import { APP_ROLES, isAdminRole, type AppRole } from '@shared/auth/roles';
-import { authorizeFpReward, authorizeRoleChange } from '@/lib/admin-auth';
+import { authorizeFpReward, authorizeRoleChange, authorizeUserStatusChange } from '@/lib/admin-auth';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database, Json } from '@/types/database';
 
@@ -582,36 +582,38 @@ export async function updateUserStatusAction(formData: FormData): Promise<void> 
     redirect(usersPath('User not found.', 'error'));
   }
 
-  if (
-    profile.role !== 'super_admin' &&
-    (target.role === 'admin' || target.role === 'super_admin')
-  ) {
-    redirect(usersPath('Only a super administrator can change an administrator account.', 'error'));
+  const statusDecision = authorizeUserStatusChange({
+    actorId: profile.id,
+    actorRole: profile.role as AppRole,
+    targetUserId: userId,
+    targetRole: target.role as AppRole,
+  });
+
+  if (!statusDecision.allowed) {
+    redirect(usersPath(statusDecision.reason ?? 'Not authorized to change account status.', 'error'));
   }
 
-  const { error } = await service.from('profiles').update({ status }).eq('id', userId);
+  const reason =
+    stringField(formData, 'reason') ||
+    (status === 'suspended' ? 'Suspended via admin dashboard' : 'Reactivated via admin dashboard');
+
+  const { error } = await (service.rpc as any)('manage_user_status', {
+    p_actor_id: profile.id,
+    p_target_user_id: userId,
+    p_next_status: status,
+    p_reason: reason,
+  });
 
   if (error) {
-    redirect(usersPath('Unable to update the account status.', 'error'));
+    redirect(usersPath(error.message || 'Unable to update the account status.', 'error'));
   }
-
-  const audited = await writeAudit(
-    profile.id,
-    profile.role,
-    'user.status_update',
-    'profile',
-    userId,
-    { previous: target.status, next: status }
-  );
 
   refreshAdminPaths('/admin/users');
   redirect(
     usersPath(
-      audited
-        ? status === 'suspended'
-          ? 'User suspended.'
-          : 'User reactivated.'
-        : 'Account status updated, but the audit log entry could not be written.'
+      status === 'suspended'
+        ? 'User suspended and recorded in audit log.'
+        : 'User reactivated and recorded in audit log.'
     )
   );
 }

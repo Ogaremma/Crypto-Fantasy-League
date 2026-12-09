@@ -5,6 +5,7 @@ import { loadDashboardDataForCurrentUser } from '@backend/dashboard/data';
 import { formatUsdcBaseUnits } from '@/lib/dashboard-stats';
 import { formatCompetitionStatus } from '@/lib/competitions/lifecycle';
 import { AppHeader } from '@/components/app-header';
+import { MarketPulse } from '@/components/market-pulse';
 import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -250,6 +251,8 @@ export default async function DashboardPage() {
               positive={squadComplete}
             />
           </div>
+
+          <MarketPulse />
 
           <section className="mb-8">
             <div className="mb-3.5 flex items-center justify-between gap-3 sm:mb-4">

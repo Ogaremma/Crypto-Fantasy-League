@@ -7,6 +7,7 @@ const custom: Config = {
   testEnvironment: 'jsdom',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   testMatch: ['**/__tests__/**/*.test.{ts,tsx}', '**/*.test.{ts,tsx}'],
+  modulePathIgnorePatterns: ['<rootDir>/contracts/'],
 };
 
 export default async () => {

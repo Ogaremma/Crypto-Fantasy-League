@@ -85,7 +85,7 @@ async function main() {
     p_next_role: 'super_admin',
     p_reason: 'Unauthorized super admin grant',
   });
-  check('Ordinary Admin blocked from granting super_admin', Boolean(e3) && /super administrator/i.test(e3.message), e3?.message);
+  check('Ordinary Admin blocked from granting super_admin', Boolean(e3) && /super admin/i.test(e3.message), e3?.message);
 
   // 5. Ordinary Admin CANNOT demote a super_admin
   const { error: e4 } = await admin.rpc('manage_user_role', {
@@ -94,7 +94,7 @@ async function main() {
     p_next_role: 'user',
     p_reason: 'Unauthorized super admin demotion',
   });
-  check('Ordinary Admin blocked from modifying super_admin', Boolean(e4) && /super administrator/i.test(e4.message), e4?.message);
+  check('Ordinary Admin blocked from modifying super_admin', Boolean(e4) && /super admin/i.test(e4.message), e4?.message);
 
   // 6. Moderator CANNOT change any roles
   const { error: e5 } = await admin.rpc('manage_user_role', {

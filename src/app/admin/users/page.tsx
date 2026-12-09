@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { getAdminUsers, getRoleChangeAuditLogs } from '@backend/admin/data';
 import { updateUserStatusAction } from '@backend/admin/actions';
 import { requireAdminProfile } from '@backend/auth/guards';
-import { roleLabel, type AppRole } from '@shared/auth/roles';
+import { isFoundingSuperAdmin, roleLabel, type AppRole } from '@shared/auth/roles';
 import {
   AdminEmptyState,
   AdminNotice,
@@ -13,6 +13,7 @@ import {
   shortenIdentifier,
 } from '@/components/admin/admin-ui';
 import { RoleChangeControl } from './RoleChangeControl';
+import { BackButton } from '@/components/back-button';
 
 function buildQuery({
   search,
@@ -43,10 +44,10 @@ export default async function AdminUsersPage({
     getRoleChangeAuditLogs(),
   ]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const isSuperAdmin = actor.role === 'super_admin';
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      <BackButton fallbackHref="/admin" label="Back to Admin" />
       <AdminPageHeader
         title="Users & roles"
         description="Review account state and manage roles. Email addresses remain private and are not displayed. Every privileged change is written to the audit log."
@@ -109,13 +110,18 @@ export default async function AdminUsersPage({
             <tbody className="divide-y divide-[var(--color-border)]">
               {users.map((user) => {
                 const isSelf = user.id === actor.id;
+                const targetIsFounder = isFoundingSuperAdmin(user.id);
+                const actorIsFounder = isFoundingSuperAdmin(actor.id);
                 const canChangeRole =
                   !isSelf &&
-                  (isSuperAdmin ||
-                    (actor.role === 'admin' && (user.role === 'user' || user.role === 'moderator')));
+                  !targetIsFounder &&
+                  (actorIsFounder ||
+                    ((actor.role === 'admin' || actor.role === 'super_admin') &&
+                      (user.role === 'user' || user.role === 'moderator')));
                 const canChangeStatus =
                   !isSelf &&
-                  (actor.role === 'super_admin' ||
+                  !targetIsFounder &&
+                  (actorIsFounder ||
                     (user.role !== 'admin' && user.role !== 'super_admin'));
 
                 return (
@@ -125,8 +131,7 @@ export default async function AdminUsersPage({
                         {user.display_name || user.username || 'Unnamed account'}
                       </p>
                       <p className="mt-1 text-xs text-[var(--color-text-tertiary)]">
-                        {user.username ? `@${user.username}` : 'No username'} ·{' '}
-                        <span className="font-mono">{shortenIdentifier(user.id, 4)}</span>
+                        {user.username ? `@${user.username}` : 'No username set'}
                       </p>
                     </td>
                     <td className="px-4 py-4">

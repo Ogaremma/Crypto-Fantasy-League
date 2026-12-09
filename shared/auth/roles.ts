@@ -2,6 +2,21 @@ export type AppRole = 'user' | 'moderator' | 'admin' | 'super_admin';
 
 export const APP_ROLES: AppRole[] = ['user', 'moderator', 'admin', 'super_admin'];
 
+/**
+ * Permanently protected Founding Super Admin auth UUIDs.
+ * Enforced in both PostgreSQL triggers/RPCs and server-side TypeScript guards.
+ */
+export const FOUNDING_SUPER_ADMIN_IDS = [
+  '899067cc-69f8-4ab8-9918-6cb2ba001e70', // Ogar Emma
+  '5fa023fb-b7e8-4063-af45-ce9d871a38d4', // Wisdom Ade
+] as const;
+
+const FOUNDING_SET = new Set<string>(FOUNDING_SUPER_ADMIN_IDS);
+
+export function isFoundingSuperAdmin(userId: string | null | undefined): boolean {
+  return typeof userId === 'string' && FOUNDING_SET.has(userId.trim().toLowerCase());
+}
+
 export const ROLE_HIERARCHY_RANK: Record<AppRole, number> = {
   user: 0,
   moderator: 1,

@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from '@/lib/config';
 import { loadPointsWalletForCurrentUser, type PointsWalletSnapshot } from '@backend/wallet/data';
 import { loadFpWalletForCurrentUser, type FpWalletLedgerRow } from '@backend/fp-wallet/service';
 import { AppHeader } from '@/components/app-header';
+import { BackButton } from '@/components/back-button';
 import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -53,7 +54,10 @@ export default async function WalletPage() {
       <main className="py-6 sm:pt-8 sm:pb-16">
         <div className="mx-auto max-w-5xl space-y-8 px-4 sm:px-6 lg:px-8">
           <div>
-            <h1 className="page-title">Wallets & Ledgers</h1>
+            <div className="mb-2">
+              <BackButton fallbackHref="/dashboard" label="Back to Dashboard" />
+            </div>
+            <h1 className="page-title">Wallets &amp; Ledgers</h1>
             <p className="page-subtitle">
               Fantasy Points (FP), Performance Points, and USDC are tracked separately and never mixed.
             </p>
