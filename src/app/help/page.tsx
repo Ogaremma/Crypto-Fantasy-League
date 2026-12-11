@@ -4,20 +4,24 @@ import { BackButton } from '@/components/back-button';
 
 const FAQ = [
   {
-    q: 'How does the 700 FP squad budget work?',
-    a: 'Every new account receives an initial 700 Fantasy Points (FP) budget once. Each eligible cryptocurrency has a deterministic market-cap salary (10–250 FP, with Bitcoin calibrated around 200–250 FP). You can draft up to 20 assets within your available FP budget.',
+    q: 'How do I build a team?',
+    a: 'Every team is exactly five coins: one from each tier. Tier 1 is market-cap ranks 1–10, Tier 2 is 11–20, Tier 3 is 21–40, Tier 4 is 41–70 and Tier 5 is 71–100. Ranks count only eligible coins, so stablecoins and wrapped duplicates are left out. The same rules apply to every competition, from 6-hour challenges to weekly leagues.',
   },
   {
-    q: 'How do starters, substitutes, and the 2x captain work?',
-    a: 'Only starting characters score points during a competition; substitutes act as reserves (0 points). Your captain must be a starting character and receives a 2x performance multiplier.',
+    q: 'How does the 500-point budget work?',
+    a: 'Every player gets the same 500 points for every team. Each coin has a salary based on its tier and its position within the tier: Tier 1 coins cost 115–125, Tier 2 cost 105–115, Tier 3 cost 95–105, Tier 4 cost 85–95 and Tier 5 cost 75–85. Picking the top coin in every tier costs more than 500, so you have to decide where to spend.',
+  },
+  {
+    q: 'How does the 2x captain work?',
+    a: 'All five coins in your team score. Choose one of them as captain and its points count double.',
   },
   {
     q: 'What is the difference between FP, Performance Points, and USDC?',
-    a: 'FP is your squad-building budget. Performance Points track your competition scoring results. USDC is the payment/prize currency on Base Sepolia (currently disabled while free competitions run). All three are tracked in separate ledgers and never mixed.',
+    a: 'The 500-point salary budget is only for building teams. Performance Points track your competition scoring results. USDC is the payment/prize currency on Base Sepolia (currently disabled while free competitions run). All three are tracked in separate ledgers and never mixed.',
   },
   {
     q: 'When do competition squads lock?',
-    a: 'When you join a competition, an immutable snapshot of your squad (characters, salaries, captain, and starter/substitute roles) is locked for that competition. Opponent selections remain hidden until competition lock (blind draft).',
+    a: 'When you join a competition, an immutable snapshot of your team (coins, their tiers and salaries, and your captain) is locked for that competition. If rankings change later, your entry is not affected. Opponent selections remain hidden until competition lock (blind draft).',
   },
   {
     q: 'Are paid competitions or withdrawals enabled?',
@@ -53,7 +57,7 @@ export default function HelpPage() {
             <div>
               <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">Ready to build your lineup?</h2>
               <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                Draft eligible assets within your 700 FP budget and join an open competition.
+                Pick one coin from each tier within the 500-point budget and join an open competition.
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5">

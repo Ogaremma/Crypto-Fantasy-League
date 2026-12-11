@@ -62,7 +62,7 @@ export default async function WalletPage() {
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="section-title">Fantasy Points (FP) Budget</h2>
               <span className="text-xs text-[var(--color-text-muted)]">
-                Squad-building budget · Starting grant: 700 FP · Not USDC
+                Legacy FP balance · Teams now use a fixed 500-point budget · Not USDC
               </span>
             </div>
 

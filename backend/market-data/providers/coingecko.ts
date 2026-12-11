@@ -155,7 +155,8 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
   readonly id = PROVIDER;
 
   async listAssets(query: MarketCatalogueQuery): Promise<MarketCatalogueResult> {
-    const perPage = Math.min(100, Math.max(1, query.perPage || 25));
+    // CoinGecko allows up to 250 per page; user-facing catalogue requests are clamped lower upstream.
+    const perPage = Math.min(250, Math.max(1, query.perPage || 25));
     const page = Math.max(1, query.page || 1);
     const fetchedAt = new Date().toISOString();
 

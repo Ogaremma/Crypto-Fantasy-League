@@ -34,6 +34,7 @@ export default async function BuildSquadPage() {
       initialDraftSquad={result.draftSquad}
       initialAvailableFp={result.availableFp}
       initialError={result.error}
+      initialWarning={result.tierSyncWarning ?? null}
     />
   );
 }

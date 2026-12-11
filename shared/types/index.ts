@@ -1,3 +1,7 @@
+import type { TierNumber } from '@/lib/tiers';
+
+export type { TierNumber } from '@/lib/tiers';
+
 export type CoinCategory = 'L1' | 'L2' | 'DeFi' | 'Gaming' | 'RWA';
 
 export interface Coin {
@@ -12,6 +16,10 @@ export interface Coin {
   isTest?: boolean;
   network?: string;
   contractAddress?: string;
+  /** Selection tier (1–5). Null when the coin is outside the top 100 eligible coins. */
+  tier?: TierNumber | null;
+  /** Position by market cap among eligible coins; decides the tier. */
+  gameRank?: number | null;
 }
 
 export interface Squad {
@@ -34,6 +42,7 @@ export interface SquadCoin {
   isCaptain: boolean;
   role?: SquadCoinRole;
   fpPriceSnapshot?: number;
+  tier?: TierNumber | null;
 }
 
 export type CompetitionFrequency = 'daily' | 'weekly';
@@ -165,9 +174,10 @@ export interface PayoutTier {
 
 export const CATEGORIES: CoinCategory[] = ['L1', 'L2', 'DeFi', 'Gaming', 'RWA'];
 
-export const SQUAD_BUDGET_FP = 700;
-export const SQUAD_MIN_SIZE = 1;
-export const SQUAD_MAX_SIZE = 20;
+// Five-tier team structure: exactly five coins, one per tier, 500-point budget.
+export const SQUAD_BUDGET_FP = 500;
+export const SQUAD_MIN_SIZE = 5;
+export const SQUAD_MAX_SIZE = 5;
 export const CAPTAIN_MULTIPLIER = 2;
 export const PLATFORM_FEE_BPS = 500;
 export const PRIZE_POOL_BPS = 9500;

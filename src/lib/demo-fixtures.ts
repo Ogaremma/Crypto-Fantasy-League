@@ -3,16 +3,16 @@ import type { Coin, CoinCategory, Competition, UserProfile, Squad, LeaderboardEn
 export type { Coin, CoinCategory, Competition, UserProfile, Squad, LeaderboardEntry };
 
 export const DEMO_COINS: Coin[] = [
-  { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', category: 'L1', coingeckoId: 'ethereum', fpPrice: 200, iconUrl: 'https://assets.coingecko.com/coins/images/279/large/ethereum.png', isActive: true },
-  { id: 'solana', symbol: 'SOL', name: 'Solana', category: 'L1', coingeckoId: 'solana', fpPrice: 180, iconUrl: 'https://assets.coingecko.com/coins/images/4128/large/solana.png', isActive: true },
-  { id: 'arbitrum', symbol: 'ARB', name: 'Arbitrum', category: 'L2', coingeckoId: 'arbitrum', fpPrice: 120, iconUrl: 'https://assets.coingecko.com/coins/images/16547/large/arb.jpg', isActive: true },
-  { id: 'optimism', symbol: 'OP', name: 'Optimism', category: 'L2', coingeckoId: 'optimism', fpPrice: 110, iconUrl: 'https://assets.coingecko.com/coins/images/25244/large/op.png', isActive: true },
-  { id: 'uniswap', symbol: 'UNI', name: 'Uniswap', category: 'DeFi', coingeckoId: 'uniswap', fpPrice: 140, iconUrl: 'https://assets.coingecko.com/coins/images/12504/large/uniswap-uni.png', isActive: true },
-  { id: 'aave', symbol: 'AAVE', name: 'Aave', category: 'DeFi', coingeckoId: 'aave', fpPrice: 130, iconUrl: 'https://assets.coingecko.com/coins/images/12645/large/AAVE.png', isActive: true },
-  { id: 'the-sandbox', symbol: 'SAND', name: 'The Sandbox', category: 'Gaming', coingeckoId: 'the-sandbox', fpPrice: 100, iconUrl: 'https://assets.coingecko.com/coins/images/12128/large/sandbox.png', isActive: true },
-  { id: 'axie-infinity', symbol: 'AXS', name: 'Axie Infinity', category: 'Gaming', coingeckoId: 'axie-infinity', fpPrice: 90, iconUrl: 'https://assets.coingecko.com/coins/images/13029/large/axie_infinity.png', isActive: true },
-  { id: 'ondo-finance', symbol: 'ONDO', name: 'Ondo Finance', category: 'RWA', coingeckoId: 'ondo-finance', fpPrice: 150, iconUrl: 'https://assets.coingecko.com/coins/images/25569/large/ondo.png', isActive: true },
-  { id: 'rwa-placeholder', symbol: 'RWA2', name: 'RWA Placeholder (Demo)', category: 'RWA', coingeckoId: 'rwa-placeholder', fpPrice: 160, iconUrl: 'https://assets.coingecko.com/coins/images/1/large/bitcoin.png', isActive: true },
+  { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', category: 'L1', coingeckoId: 'ethereum', fpPrice: 124, iconUrl: 'https://assets.coingecko.com/coins/images/279/large/ethereum.png', isActive: true, tier: 1, gameRank: 2 },
+  { id: 'solana', symbol: 'SOL', name: 'Solana', category: 'L1', coingeckoId: 'solana', fpPrice: 120, iconUrl: 'https://assets.coingecko.com/coins/images/4128/large/solana.png', isActive: true, tier: 1, gameRank: 6 },
+  { id: 'arbitrum', symbol: 'ARB', name: 'Arbitrum', category: 'L2', coingeckoId: 'arbitrum', fpPrice: 93, iconUrl: 'https://assets.coingecko.com/coins/images/16547/large/arb.jpg', isActive: true, tier: 4, gameRank: 48 },
+  { id: 'optimism', symbol: 'OP', name: 'Optimism', category: 'L2', coingeckoId: 'optimism', fpPrice: 90, iconUrl: 'https://assets.coingecko.com/coins/images/25244/large/op.png', isActive: true, tier: 4, gameRank: 60 },
+  { id: 'uniswap', symbol: 'UNI', name: 'Uniswap', category: 'DeFi', coingeckoId: 'uniswap', fpPrice: 100, iconUrl: 'https://assets.coingecko.com/coins/images/12504/large/uniswap-uni.png', isActive: true, tier: 3, gameRank: 30 },
+  { id: 'aave', symbol: 'AAVE', name: 'Aave', category: 'DeFi', coingeckoId: 'aave', fpPrice: 98, iconUrl: 'https://assets.coingecko.com/coins/images/12645/large/AAVE.png', isActive: true, tier: 3, gameRank: 36 },
+  { id: 'the-sandbox', symbol: 'SAND', name: 'The Sandbox', category: 'Gaming', coingeckoId: 'the-sandbox', fpPrice: 79, iconUrl: 'https://assets.coingecko.com/coins/images/12128/large/sandbox.png', isActive: true, tier: 5, gameRank: 90 },
+  { id: 'axie-infinity', symbol: 'AXS', name: 'Axie Infinity', category: 'Gaming', coingeckoId: 'axie-infinity', fpPrice: 77, iconUrl: 'https://assets.coingecko.com/coins/images/13029/large/axie_infinity.png', isActive: true, tier: 5, gameRank: 95 },
+  { id: 'ondo-finance', symbol: 'ONDO', name: 'Ondo Finance', category: 'RWA', coingeckoId: 'ondo-finance', fpPrice: 112, iconUrl: 'https://assets.coingecko.com/coins/images/25569/large/ondo.png', isActive: true, tier: 2, gameRank: 14 },
+  { id: 'rwa-placeholder', symbol: 'RWA2', name: 'RWA Placeholder (Demo)', category: 'RWA', coingeckoId: 'rwa-placeholder', fpPrice: 107, iconUrl: 'https://assets.coingecko.com/coins/images/1/large/bitcoin.png', isActive: true, tier: 2, gameRank: 18 },
 ];
 
 export const DEMO_USER: UserProfile = {
@@ -104,14 +104,14 @@ export const DEMO_SQUAD: Squad = {
   userId: 'demo-user-1',
   competitionId: 'daily-1',
   coins: [
-    { coinId: 'ethereum', category: 'L1', isCaptain: true },
-    { coinId: 'arbitrum', category: 'L2', isCaptain: false },
-    { coinId: 'uniswap', category: 'DeFi', isCaptain: false },
-    { coinId: 'the-sandbox', category: 'Gaming', isCaptain: false },
-    { coinId: 'ondo-finance', category: 'RWA', isCaptain: false },
+    { coinId: 'ethereum', category: 'L1', tier: 1, isCaptain: true },
+    { coinId: 'rwa-placeholder', category: 'RWA', tier: 2, isCaptain: false },
+    { coinId: 'aave', category: 'DeFi', tier: 3, isCaptain: false },
+    { coinId: 'optimism', category: 'L2', tier: 4, isCaptain: false },
+    { coinId: 'axie-infinity', category: 'Gaming', tier: 5, isCaptain: false },
   ],
   captainCoinId: 'ethereum',
-  totalFP: 710,
+  totalFP: 496, // 124 + 107 + 98 + 90 + 77
   createdAt: new Date('2024-11-28'),
   updatedAt: new Date('2024-11-28'),
 };
