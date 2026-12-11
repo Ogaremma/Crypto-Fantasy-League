@@ -10,10 +10,17 @@ const catalogueCache = new MarketDataCache<MarketCatalogueResult>({
   maxEntries: 100,
 });
 
+const tierBoardCache = new MarketDataCache<TierBoard>({
+  freshTtlMs: 5 * 60_000,
+  maxStaleMs: 60 * 60_000,
+  maxEntries: 2,
+});
+
 export function clearMarketCatalogueCache(): void {
   catalogueCache.clear();
+  tierBoardCache.clear();
 }
-import { calculateFpPrice, DEFAULT_FP_PRICING_CONFIG, FP_PRICING_VERSION, type FpPricingConfig } from '@/lib/fp-pricing';
+import { assignTiers, TIER_POOL_SIZE, TIER_SALARY_VERSION, type TierNumber } from '@/lib/tiers';
 import { isStablecoinAsset } from '@/lib/stablecoins';
 import {
   AUTOMATED_SCREENING_DISCLAIMER,
@@ -32,13 +39,6 @@ function numEnv(name: string, fallback: number): number {
 
 export function getCatalogueConfig(): CatalogueConfig {
   return {
-    pricing: {
-      ...DEFAULT_FP_PRICING_CONFIG,
-      minMarketCapUsd: numEnv('FP_PRICING_MIN_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.minMarketCapUsd),
-      maxMarketCapUsd: numEnv('FP_PRICING_MAX_MARKET_CAP_USD', DEFAULT_FP_PRICING_CONFIG.maxMarketCapUsd),
-      maxFp: Math.min(700, Math.max(1, Math.floor(numEnv('FP_PRICING_MAX_FP', DEFAULT_FP_PRICING_CONFIG.maxFp)))),
-      minFp: Math.max(1, Math.floor(numEnv('FP_PRICING_MIN_FP', DEFAULT_FP_PRICING_CONFIG.minFp))),
-    },
     excludeStablecoins: (process.env.CATALOGUE_EXCLUDE_STABLECOINS ?? 'true').toLowerCase() !== 'false',
     excludeWrappedAssets: (process.env.CATALOGUE_EXCLUDE_WRAPPED ?? 'true').toLowerCase() !== 'false',
     minMarketCapUsd: numEnv('CATALOGUE_MIN_MARKET_CAP_USD', DEFAULT_SCREENING_CONFIG.minMarketCapUsd),
@@ -58,9 +58,28 @@ export type CatalogueEligibility = {
 };
 
 export type CatalogueAsset = MarketAsset & {
+  /** Tier salary. Null when the asset is not in the top 100 eligible coins. */
   fpPrice: number | null;
-  fpPricingVersion: typeof FP_PRICING_VERSION;
+  fpPricingVersion: string;
+  tier: TierNumber | null;
+  /** Position by market cap among eligible coins (1–100), or null. */
+  gameRank: number | null;
   eligibility: CatalogueEligibility;
+};
+
+export type TierBoardEntry = {
+  asset: MarketAsset;
+  eligibility: CatalogueEligibility;
+  gameRank: number;
+  tier: TierNumber;
+  salary: number;
+};
+
+export type TierBoard = {
+  entries: TierBoardEntry[];
+  fetchedAt: string;
+  salaryVersion: string;
+  isStale?: boolean;
 };
 
 export type CatalogueResult = {
@@ -76,7 +95,6 @@ export type CatalogueResult = {
 };
 
 export type CatalogueConfig = {
-  pricing: FpPricingConfig;
   excludeStablecoins: boolean;
   excludeWrappedAssets: boolean;
   minMarketCapUsd: number;
@@ -127,17 +145,69 @@ export function evaluateEligibility(asset: MarketAsset, config = getCatalogueCon
   };
 }
 
-export function toCatalogueAsset(asset: MarketAsset, config = getCatalogueConfig()): CatalogueAsset {
+/**
+ * Annotates an asset with its screening result and, when a tier board is
+ * given, its tier, game rank and salary. Assets that are eligible but outside
+ * the top 100 eligible coins get no salary and cannot be selected.
+ */
+export function toCatalogueAsset(asset: MarketAsset, config = getCatalogueConfig(), board?: TierBoard | null): CatalogueAsset {
   const eligibility = evaluateEligibility(asset, config);
-  let fpPrice: number | null = null;
-  if (eligibility.eligible && asset.marketCapUsd !== null) {
-    try {
-      fpPrice = calculateFpPrice({ assetId: asset.providerAssetId, marketCapUsd: asset.marketCapUsd }, config.pricing).fpPrice;
-    } catch {
-      fpPrice = null;
-    }
+  const entry = eligibility.eligible ? board?.entries.find((e) => e.asset.providerAssetId === asset.providerAssetId) : undefined;
+  return {
+    ...asset,
+    fpPrice: entry?.salary ?? null,
+    fpPricingVersion: TIER_SALARY_VERSION,
+    tier: entry?.tier ?? null,
+    gameRank: entry?.gameRank ?? null,
+    eligibility,
+  };
+}
+
+/** Screens and ranks assets (already sorted by market cap, largest first) into the five tiers. */
+export function buildTierBoard(assetsByMarketCap: MarketAsset[], fetchedAt: string, config = getCatalogueConfig()): TierBoard {
+  const { unique } = deduplicateMarketAssets(
+    assetsByMarketCap.filter((a) => !(config.excludeStablecoins && isStablecoin(a)))
+  );
+  const eligible = unique
+    .map((asset) => ({ asset, eligibility: evaluateEligibility(asset, config) }))
+    .filter((x) => x.eligibility.eligible && x.asset.marketCapUsd !== null)
+    .sort((a, b) => (b.asset.marketCapUsd ?? 0) - (a.asset.marketCapUsd ?? 0));
+  const entries = assignTiers(eligible).map(({ asset, gameRank, tier, salary }) => ({
+    asset: asset.asset,
+    eligibility: asset.eligibility,
+    gameRank,
+    tier,
+    salary,
+  }));
+  return { entries, fetchedAt, salaryVersion: TIER_SALARY_VERSION };
+}
+
+// One 250-coin request normally yields 100 eligible coins; keeps CoinGecko rate-limit usage low.
+const TIER_BOARD_PAGE_SIZE = 250;
+const TIER_BOARD_MAX_PAGES = 2;
+
+async function fetchTierBoard(config: CatalogueConfig): Promise<TierBoard> {
+  const provider = getMarketDataProvider();
+  const assets: MarketAsset[] = [];
+  let fetchedAt = new Date().toISOString();
+  // Screening removes stablecoins and flagged assets, so read past rank 100
+  // until there are enough eligible coins to fill every tier.
+  for (let page = 1; page <= TIER_BOARD_MAX_PAGES; page += 1) {
+    const result = await provider.listAssets({ page, perPage: TIER_BOARD_PAGE_SIZE, sort: 'market_cap_desc' });
+    if (page === 1) fetchedAt = result.fetchedAt;
+    assets.push(...result.assets);
+    const board = buildTierBoard(assets, fetchedAt, config);
+    if (board.entries.length >= TIER_POOL_SIZE || !result.hasMore) return board;
   }
-  return { ...asset, fpPrice, fpPricingVersion: FP_PRICING_VERSION, eligibility };
+  return buildTierBoard(assets, fetchedAt, config);
+}
+
+/** The current top-100 eligible coins with tiers and salaries. Cached for 5 minutes. */
+export async function getTierBoard(): Promise<TierBoard> {
+  const config = getCatalogueConfig();
+  if (process.env.NODE_ENV === 'test') return fetchTierBoard(config);
+  const cached = await tierBoardCache.getOrFetch('tier-board', () => fetchTierBoard(config));
+  return { ...cached.value, isStale: cached.isStale };
 }
 
 export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<CatalogueResult> {
@@ -188,7 +258,15 @@ export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<C
     return true;
   });
 
-  const assets = filtered.map((a) => toCatalogueAsset(a, config));
+  let board: TierBoard | null = null;
+  try {
+    board = await getTierBoard();
+  } catch (err) {
+    // Salaries unavailable; assets are still listed without a tier.
+    console.warn('[catalogue] tier board unavailable:', err instanceof Error ? err.message : err);
+    board = null;
+  }
+  const assets = filtered.map((a) => toCatalogueAsset(a, config, board));
   return {
     assets,
     page: result.page,
@@ -196,7 +274,7 @@ export async function getMarketCatalogue(query: MarketCatalogueQuery): Promise<C
     hasMore: result.hasMore,
     fetchedAt: result.fetchedAt,
     provider: result.provider,
-    pricingVersion: FP_PRICING_VERSION,
+    pricingVersion: TIER_SALARY_VERSION,
     screeningDisclaimer: AUTOMATED_SCREENING_DISCLAIMER,
     isStale,
   };
@@ -208,5 +286,5 @@ export async function getMarketAssetByProviderId(providerAssetId: string): Promi
   const assets = await provider.getAssetsByIds([providerAssetId]);
   const asset = assets[0];
   if (!asset) return null;
-  return toCatalogueAsset(asset, config);
+  return toCatalogueAsset(asset, config, await getTierBoard());
 }

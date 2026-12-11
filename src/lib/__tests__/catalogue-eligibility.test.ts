@@ -1,4 +1,5 @@
 import {
+  buildTierBoard,
   evaluateEligibility,
   getMarketCatalogue,
   isStablecoin,
@@ -36,9 +37,42 @@ describe('catalogue eligibility', () => {
   it('accepts a normal large-cap asset', () => {
     const e = evaluateEligibility(base);
     expect(e.eligible).toBe(true);
-    const asset = toCatalogueAsset(base);
-    expect(asset.fpPrice).toBeGreaterThanOrEqual(1);
-    expect(asset.fpPrice).toBeLessThanOrEqual(700);
+    // Without a tier board there is no salary.
+    expect(toCatalogueAsset(base).fpPrice).toBeNull();
+    const board = buildTierBoard([base], base.observedAt);
+    const asset = toCatalogueAsset(base, undefined, board);
+    expect(asset.tier).toBe(1);
+    expect(asset.gameRank).toBe(1);
+    expect(asset.fpPrice).toBe(125);
+  });
+
+  it('ranks tiers among eligible coins only, skipping stablecoins', () => {
+    const list = [
+      asset({}),
+      asset({ providerAssetId: 'ethereum', symbol: 'ETH', name: 'Ethereum', marketCapUsd: 400_000_000_000, marketCapRank: 2 }),
+      asset({ providerAssetId: 'tether', symbol: 'USDT', name: 'Tether', marketCapUsd: 150_000_000_000, marketCapRank: 3 }),
+      asset({ providerAssetId: 'solana', symbol: 'SOL', name: 'Solana', marketCapUsd: 90_000_000_000, marketCapRank: 4 }),
+    ];
+    const board = buildTierBoard(list, base.observedAt);
+    expect(board.entries.map((e) => [e.asset.symbol, e.gameRank, e.tier])).toEqual([
+      ['BTC', 1, 1],
+      ['ETH', 2, 1],
+      ['SOL', 3, 1],
+    ]);
+    expect(board.salaryVersion).toBe('tier_rank_v1');
+  });
+
+  it('tiers only the top 100 eligible coins', () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      asset({ providerAssetId: `coin-${i}`, symbol: `C${i}`, name: `Coin ${i}`, marketCapUsd: 1_000_000_000_000 - i * 1_000_000_000, marketCapRank: i + 1 })
+    );
+    const board = buildTierBoard(many, base.observedAt);
+    expect(board.entries).toHaveLength(100);
+    expect(board.entries[99]).toMatchObject({ gameRank: 100, tier: 5, salary: 75 });
+    const outside = toCatalogueAsset(many[110], undefined, board);
+    expect(outside.eligibility.eligible).toBe(true);
+    expect(outside.tier).toBeNull();
+    expect(outside.fpPrice).toBeNull();
   });
 
   it('excludes stablecoins by default', () => {

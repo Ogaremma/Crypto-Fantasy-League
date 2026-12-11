@@ -1,9 +1,19 @@
 import type { Coin, CoinCategory } from '@/types';
 import { isStablecoinAsset } from './stablecoins';
+import { TEAM_BUDGET, TEAM_SIZE, TIER_NUMBERS, isTierNumber, type TierNumber } from './tiers';
 
-export const SQUAD_BUDGET_FP = 700;
-export const SQUAD_MIN_SIZE = 1;
-export const SQUAD_MAX_SIZE = 20;
+/**
+ * Five-tier team rules (same for every competition length):
+ * - exactly 5 coins
+ * - exactly one coin from each of the 5 tiers
+ * - total salary at most 500
+ * - one captain (2x) chosen from the 5
+ * All 5 coins score; there are no substitutes.
+ */
+export const SQUAD_BUDGET_FP = TEAM_BUDGET;
+export const SQUAD_MIN_SIZE = TEAM_SIZE;
+export const SQUAD_MAX_SIZE = TEAM_SIZE;
+/** Display labels kept for coin metadata; team slots are tiers, not categories. */
 export const CATEGORIES: CoinCategory[] = ['L1', 'L2', 'DeFi', 'Gaming', 'RWA'];
 
 export interface ValidationResult {
@@ -11,14 +21,17 @@ export interface ValidationResult {
   errors: ValidationError[];
   warnings: ValidationWarning[];
   totalFP: number;
-  starterCount: number;
-  substituteCount: number;
+  /** Tiers that already have a coin selected. */
+  filledTiers: TierNumber[];
+  /** Tiers that still need a coin. */
+  missingTiers: TierNumber[];
 }
 
 export interface ValidationError {
   code: ValidationErrorCode;
   message: string;
   coinId?: string;
+  tier?: TierNumber;
 }
 
 export interface ValidationWarning {
@@ -32,60 +45,49 @@ export type ValidationErrorCode =
   | 'BUDGET_EXCEEDED'
   | 'MISSING_FP_PRICE'
   | 'INVALID_CAPTAIN'
-  | 'CAPTAIN_MUST_BE_STARTER'
-  | 'NO_STARTERS'
-  | 'INVALID_SUBSTITUTE'
   | 'SQUAD_LOCKED'
   | 'INVALID_SQUAD_SIZE'
   | 'COIN_NOT_ACTIVE'
   | 'COIN_NOT_FOUND'
+  | 'COIN_NOT_TIERED'
+  | 'DUPLICATE_TIER'
+  | 'MISSING_TIER'
   | 'STABLECOIN_EXCLUDED'
   | 'SQUAD_TOO_LARGE'
   | 'SQUAD_EMPTY';
 
-export type ValidationWarningCode = 'CLOSE_TO_BUDGET' | 'CAPTAIN_LOW_FP_PRICE';
+export type ValidationWarningCode = 'CLOSE_TO_BUDGET';
 
 export interface SquadValidationInput {
   selectedCoinIds: string[];
   captainCoinId: string | null;
-  substituteCoinIds?: string[];
   availableCoins: Coin[];
-  minSize?: number;
-  /** Set to null for unlimited roster size (bounded only by FP budget). Defaults to SQUAD_MAX_SIZE. */
-  maxSize?: number | null;
   budgetFp?: number;
   isLocked?: boolean;
 }
 
 export function validateSquad(input: SquadValidationInput): ValidationResult {
   const { selectedCoinIds, captainCoinId, availableCoins } = input;
-  const substituteIds = input.substituteCoinIds ?? [];
-  const minSize = input.minSize ?? SQUAD_MIN_SIZE;
-  const maxSize = input.maxSize === undefined ? SQUAD_MAX_SIZE : input.maxSize;
   const budgetFp = input.budgetFp ?? SQUAD_BUDGET_FP;
   const errors: ValidationError[] = [];
   const warnings: ValidationWarning[] = [];
   let totalFP = 0;
 
   if (input.isLocked) {
-    errors.push({
-      code: 'SQUAD_LOCKED',
-      message: 'Locked competition squads are immutable and cannot be modified.',
-    });
+    errors.push({ code: 'SQUAD_LOCKED', message: 'Locked competition squads are immutable and cannot be modified.' });
   }
 
   const coinMap = new Map(availableCoins.map((c) => [c.id, c]));
   const uniqueIds = new Set(selectedCoinIds);
-  const substituteSet = new Set(substituteIds);
 
   if (selectedCoinIds.length === 0) {
-    errors.push({ code: 'SQUAD_EMPTY', message: 'Select at least one cryptocurrency for your squad.' });
-  } else if (selectedCoinIds.length < minSize) {
-    errors.push({ code: 'INVALID_SQUAD_SIZE', message: `Squad must have at least ${minSize} coin${minSize === 1 ? '' : 's'} (currently ${selectedCoinIds.length}).` });
+    errors.push({ code: 'SQUAD_EMPTY', message: `Select ${TEAM_SIZE} coins, one from each tier.` });
+  } else if (selectedCoinIds.length < TEAM_SIZE) {
+    errors.push({ code: 'INVALID_SQUAD_SIZE', message: `A team needs exactly ${TEAM_SIZE} coins (currently ${selectedCoinIds.length}).` });
+  } else if (selectedCoinIds.length > TEAM_SIZE) {
+    errors.push({ code: 'SQUAD_TOO_LARGE', message: `A team can have at most ${TEAM_SIZE} coins (currently ${selectedCoinIds.length}).` });
   }
-  if (maxSize !== null && selectedCoinIds.length > maxSize) {
-    errors.push({ code: 'SQUAD_TOO_LARGE', message: `Squad cannot have more than ${maxSize} coins (currently ${selectedCoinIds.length}).` });
-  }
+
   if (uniqueIds.size !== selectedCoinIds.length) {
     const seen = new Set<string>();
     for (const id of selectedCoinIds) {
@@ -97,25 +99,8 @@ export function validateSquad(input: SquadValidationInput): ValidationResult {
     }
   }
 
-  for (const subId of substituteSet) {
-    if (!uniqueIds.has(subId)) {
-      errors.push({
-        code: 'INVALID_SUBSTITUTE',
-        message: `Substitute coin ${subId} is not part of the selected squad.`,
-        coinId: subId,
-      });
-    }
-  }
-
-  let starterCount = 0;
-  let substituteCount = 0;
+  const coinsByTier = new Map<TierNumber, Coin[]>();
   for (const coinId of uniqueIds) {
-    if (substituteSet.has(coinId)) {
-      substituteCount += 1;
-    } else {
-      starterCount += 1;
-    }
-
     const coin = coinMap.get(coinId);
     if (!coin) {
       errors.push({ code: 'COIN_NOT_FOUND', message: `Coin ${coinId} not found in catalogue.`, coinId });
@@ -129,43 +114,54 @@ export function validateSquad(input: SquadValidationInput): ValidationResult {
       errors.push({ code: 'COIN_NOT_ACTIVE', message: `Coin ${coin.symbol} is not active for selection.`, coinId });
       continue;
     }
+    if (!isTierNumber(coin.tier)) {
+      errors.push({ code: 'COIN_NOT_TIERED', message: `${coin.symbol} is not in the top 100 eligible coins, so it has no tier.`, coinId });
+      continue;
+    }
     if (coin.fpPrice === null || coin.fpPrice === undefined || coin.fpPrice <= 0) {
-      errors.push({ code: 'MISSING_FP_PRICE', message: `Coin ${coin.symbol} does not have an approved FP price.`, coinId });
+      errors.push({ code: 'MISSING_FP_PRICE', message: `Coin ${coin.symbol} does not have an approved salary.`, coinId });
       continue;
     }
     totalFP += coin.fpPrice;
+    const list = coinsByTier.get(coin.tier) ?? [];
+    list.push(coin);
+    coinsByTier.set(coin.tier, list);
   }
 
-  if (selectedCoinIds.length > 0 && starterCount === 0) {
-    errors.push({ code: 'NO_STARTERS', message: 'Squad must have at least one starting character.' });
+  for (const [tier, tierCoins] of coinsByTier) {
+    if (tierCoins.length > 1) {
+      errors.push({
+        code: 'DUPLICATE_TIER',
+        message: `Only one coin per tier: Tier ${tier} has ${tierCoins.map((c) => c.symbol).join(' and ')}.`,
+        tier,
+      });
+    }
+  }
+
+  const filledTiers = TIER_NUMBERS.filter((t) => coinsByTier.has(t));
+  const missingTiers = TIER_NUMBERS.filter((t) => !coinsByTier.has(t));
+  if (selectedCoinIds.length > 0 && missingTiers.length > 0) {
+    errors.push({
+      code: 'MISSING_TIER',
+      message: `Pick one coin from ${missingTiers.length === 1 ? 'Tier' : 'Tiers'} ${missingTiers.join(', ')}.`,
+    });
   }
 
   if (totalFP > budgetFp) {
-    errors.push({ code: 'BUDGET_EXCEEDED', message: `Squad exceeds budget: ${totalFP} FP > ${budgetFp} FP.` });
-  } else if (totalFP > budgetFp * 0.9 && selectedCoinIds.length > 0) {
-    warnings.push({ code: 'CLOSE_TO_BUDGET', message: `Squad is close to budget limit: ${totalFP} / ${budgetFp} FP.` });
+    errors.push({ code: 'BUDGET_EXCEEDED', message: `Team exceeds the budget: ${totalFP} > ${budgetFp} points.` });
+  } else if (totalFP > budgetFp * 0.95 && selectedCoinIds.length > 0) {
+    warnings.push({ code: 'CLOSE_TO_BUDGET', message: `Team is close to the budget limit: ${totalFP} / ${budgetFp} points.` });
   }
 
   if (selectedCoinIds.length > 0) {
     if (!captainCoinId) {
       errors.push({ code: 'INVALID_CAPTAIN', message: 'A captain must be selected.' });
     } else if (!uniqueIds.has(captainCoinId)) {
-      errors.push({ code: 'INVALID_CAPTAIN', message: 'Captain must be one of the selected squad coins.', coinId: captainCoinId });
-    } else if (substituteSet.has(captainCoinId)) {
-      errors.push({
-        code: 'CAPTAIN_MUST_BE_STARTER',
-        message: 'Captain must be a starting character, not a substitute.',
-        coinId: captainCoinId,
-      });
-    } else {
-      const captain = coinMap.get(captainCoinId);
-      if (captain && captain.fpPrice !== null && captain.fpPrice !== undefined && captain.fpPrice < 50) {
-        warnings.push({ code: 'CAPTAIN_LOW_FP_PRICE', message: `Captain ${captain.symbol} has a low FP price (${captain.fpPrice} FP).`, coinId: captainCoinId });
-      }
+      errors.push({ code: 'INVALID_CAPTAIN', message: 'Captain must be one of the selected coins.', coinId: captainCoinId });
     }
   }
 
-  return { isValid: errors.length === 0, errors, warnings, totalFP, starterCount, substituteCount };
+  return { isValid: errors.length === 0, errors, warnings, totalFP, filledTiers, missingTiers };
 }
 
 export function calculateSquadFP(selectedCoinIds: string[], availableCoins: Coin[]): number {
@@ -178,13 +174,13 @@ export function calculateSquadFP(selectedCoinIds: string[], availableCoins: Coin
   return total;
 }
 
-export function isSquadComplete(selectedCoinIds: string[], captainCoinId: string | null, minSize = SQUAD_MIN_SIZE): boolean {
-  if (selectedCoinIds.length < minSize) return false;
+export function isSquadComplete(selectedCoinIds: string[], captainCoinId: string | null): boolean {
+  if (new Set(selectedCoinIds).size !== TEAM_SIZE) return false;
   if (!captainCoinId) return false;
   return selectedCoinIds.includes(captainCoinId);
 }
 
 export function getValidationSummary(result: ValidationResult): string {
-  if (result.isValid) return `Squad valid: ${result.totalFP} / ${SQUAD_BUDGET_FP} FP`;
-  return `Squad invalid: ${result.errors.map((e) => e.message).join('; ')}`;
+  if (result.isValid) return `Team valid: ${result.totalFP} / ${SQUAD_BUDGET_FP} points`;
+  return `Team invalid: ${result.errors.map((e) => e.message).join('; ')}`;
 }

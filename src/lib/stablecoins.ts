@@ -14,6 +14,11 @@ const STABLECOIN_IDS = new Set([
   'tether-fiat-token', 'bridged-tether', 'bridged-usd-coin', 'axlusdc', 'usdc-e', 'usd-coin-pos-bridge',
   'usdt-pos-bridge', 'usdt-polygon-bridge', 'usdc-polygon-bridge', 'usdc-base-bridge',
   'usdcx', 'curve-fi-frax-usdc', 'wintermute-usdc-select', 'galaxy-usdc-quality', 'galaxy-usdc-quality-base',
+  // Newer USD stablecoins seen in the top 200 by market cap (they would otherwise occupy tier slots).
+  'global-dollar', 'usd1-wlfi', 'united-stables', 'falcon-finance', 'astherus-usdf', 'usdgo', 'sofiusd',
+  'ripple-usd', 'open-usd', 'bfusd', 'usual-usd', 'ylds', 'usa', 'usx', 'agora-dollar', 'cash-4', 'usdai',
+  // Commodity-backed tokens track metal prices, like tether-gold / pax-gold above.
+  'kinesis-gold', 'kinesis-silver',
 ]);
 
 const STABLECOIN_SYMBOLS = new Set([
@@ -21,6 +26,7 @@ const STABLECOIN_SYMBOLS = new Set([
   'BUSD', 'SUSD', 'LUSD', 'USDP', 'USDL', 'USDY', 'USD0', 'GHO', 'MIM', 'SEUR', 'EURS', 'XAUT', 'DOLA', 'USD',
   'ALUSD', 'MAI', 'AGEUR', 'EURT', 'EURS', 'RSR', 'CRVUSD', 'USDM', 'EUSD', 'USDC.E', 'USDT.E', 'AXLUSDC',
   'WUSDC', 'WUSDT', 'MUSD', 'ZUSD', 'OUSD', 'VUSD', 'KUSD', 'BUSD.E',
+  'USDG', 'USD1', 'USDF', 'USDGO', 'RLUSD', 'BFUSD', 'AUSD', 'USDAI', 'USAT', 'USX', 'SOFID', 'YLDS',
 ]);
 
 export function isStablecoinAsset(asset: {

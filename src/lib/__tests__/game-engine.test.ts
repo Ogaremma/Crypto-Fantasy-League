@@ -78,9 +78,9 @@ describe('1. Market-cap salary calculation', () => {
 });
 
 describe('2. 700 FP budget enforcement & over-budget handling', () => {
-  it('retains 700 FP starting budget', () => {
+  it('uses a fixed 500-point team budget (legacy market-cap pricing keeps its 700 calibration)', () => {
     expect(STARTING_BUDGET_FP).toBe(700);
-    expect(SQUAD_BUDGET_FP).toBe(700);
+    expect(SQUAD_BUDGET_FP).toBe(500);
   });
 
   it('blocks additional purchases and next competition entry when unlocked squad exceeds available FP', () => {
@@ -212,7 +212,7 @@ describe('3. FP ledger integrity (separate from performance points & USDC)', () 
   });
 });
 
-describe('4, 5, 6, 7. Flexible squad sizes, captain, substitutes, and locked squad immutability', () => {
+describe('4, 5, 6, 7. Five-tier teams, captain, legacy substitutes, and locked squad immutability', () => {
   const sampleCoins: Coin[] = Array.from({ length: 25 }, (_, i) => ({
     id: `c${i + 1}`,
     symbol: `TKN${i + 1}`,
@@ -223,48 +223,44 @@ describe('4, 5, 6, 7. Flexible squad sizes, captain, substitutes, and locked squ
     isActive: true,
   }));
 
-  it('allows flexible squad sizes bounded only by available FP when maxSize is null', () => {
-    const all25 = sampleCoins.map((c) => c.id); // 240 + 24*20 = 720 -> over budget
-    const over = validateSquad({
-      selectedCoinIds: all25,
-      captainCoinId: 'c1',
-      availableCoins: sampleCoins,
-      maxSize: null,
-    });
-    expect(over.isValid).toBe(false);
-    expect(over.errors.some((e) => e.code === 'BUDGET_EXCEEDED')).toBe(true);
+  const tieredCoins: Coin[] = ([1, 2, 3, 4, 5] as const).map((tier) => ({
+    id: `tier${tier}`,
+    symbol: `T${tier}`,
+    name: `Tier ${tier} coin`,
+    category: 'L1',
+    coingeckoId: `tier-${tier}`,
+    fpPrice: 100,
+    isActive: true,
+    tier,
+  }));
 
-    const valid24 = all25.slice(0, 24); // 240 + 23*20 = 700 FP exactly
+  it('requires exactly five coins with one from each tier', () => {
     const ok = validateSquad({
-      selectedCoinIds: valid24,
-      captainCoinId: 'c1',
-      availableCoins: sampleCoins,
-      maxSize: null,
+      selectedCoinIds: tieredCoins.map((c) => c.id),
+      captainCoinId: 'tier1',
+      availableCoins: tieredCoins,
     });
     expect(ok.isValid).toBe(true);
-    expect(ok.totalFP).toBe(700);
-    expect(ok.starterCount).toBe(24);
-    expect(ok.substituteCount).toBe(0);
+    expect(ok.totalFP).toBe(500);
+
+    const four = validateSquad({ selectedCoinIds: ['tier1', 'tier2', 'tier3', 'tier4'], captainCoinId: 'tier1', availableCoins: tieredCoins });
+    expect(four.isValid).toBe(false);
+    expect(four.missingTiers).toEqual([5]);
+
+    // Coins without a tier (the old flexible catalogue) can no longer be picked.
+    const untiered = validateSquad({ selectedCoinIds: ['c1', 'c2', 'c3', 'c4', 'c5'], captainCoinId: 'c1', availableCoins: sampleCoins });
+    expect(untiered.isValid).toBe(false);
+    expect(untiered.errors.some((e) => e.code === 'COIN_NOT_TIERED')).toBe(true);
   });
 
-  it('enforces that captain must be a starter and at least one starter exists', () => {
-    const subCaptain = validateSquad({
-      selectedCoinIds: ['c1', 'c2'],
-      captainCoinId: 'c2',
-      substituteCoinIds: ['c2'],
-      availableCoins: sampleCoins,
-    });
-    expect(subCaptain.isValid).toBe(false);
-    expect(subCaptain.errors.some((e) => e.code === 'CAPTAIN_MUST_BE_STARTER')).toBe(true);
-
-    const noStarters = validateSquad({
-      selectedCoinIds: ['c1', 'c2'],
+  it('requires the captain to be one of the five coins', () => {
+    const outside = validateSquad({
+      selectedCoinIds: tieredCoins.map((c) => c.id),
       captainCoinId: 'c1',
-      substituteCoinIds: ['c1', 'c2'],
-      availableCoins: sampleCoins,
+      availableCoins: [...tieredCoins, ...sampleCoins],
     });
-    expect(noStarters.isValid).toBe(false);
-    expect(noStarters.errors.some((e) => e.code === 'NO_STARTERS')).toBe(true);
+    expect(outside.isValid).toBe(false);
+    expect(outside.errors.some((e) => e.code === 'INVALID_CAPTAIN')).toBe(true);
   });
 
   it('scores only starting characters (2x captain) while substitutes score 0 as reserves', () => {

@@ -25,34 +25,34 @@ export const GUIDE_STEPS: GuideStep[] = [
     target: 'tour-build-squad',
     title: "Let's build your squad",
     content:
-      'Start here to create a flexible lineup (up to 20 eligible cryptocurrencies) within your 700 FP starting budget.',
+      'Start here to build your team: five coins, one from each tier, within a 500-point budget.',
   },
   {
     id: 'categories',
     route: '/build-squad',
     routeLabel: 'Squad Builder',
     target: 'tour-categories',
-    title: 'Explore eligible cryptocurrencies',
+    title: 'Pick one coin from each tier',
     content:
-      'Search and filter active assets by name, symbol, category, or market-cap rank. Stablecoins and wrapped duplicates are excluded.',
+      'The top 100 eligible coins are split into five tiers by market-cap rank (1–10, 11–20, 21–40, 41–70, 71–100). Open a tier and pick one coin. Stablecoins and wrapped duplicates are excluded.',
   },
   {
     id: 'budget',
     route: '/build-squad',
     routeLabel: 'Squad Builder',
     target: 'tour-budget',
-    title: 'Stay within your 700 FP budget',
+    title: 'Stay within 500 points',
     content:
-      'Character salaries are calculated from market capitalization, not token unit price. Your FP budget is strictly separate from Performance Points and USDC.',
+      'Each coin has a salary from 75 to 125 based on its tier and rank. The best coin in every tier costs more than 500 in total, so choose where to spend. This budget is separate from Performance Points and USDC.',
   },
   {
     id: 'captain',
     route: '/build-squad',
     routeLabel: 'Squad Builder',
     target: 'tour-captain-anchor',
-    title: 'Choose starters, reserves & your 2× captain',
+    title: 'Choose your 2× captain',
     content:
-      'Only starting characters score points; substitutes act as reserves (0 pts). Pick a starting Captain for a 2× performance multiplier.',
+      'All five coins score. Make one of them your captain to double its points.',
   },
   {
     id: 'review',
@@ -61,7 +61,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     target: 'tour-review',
     title: 'Review and save your squad',
     content:
-      'Verify your real lineup, starters/reserves, and 2× captain, then click Save Squad before entering a competition. Your saved squad is never overwritten by this guide.',
+      'Check that every tier is filled and your captain is set, then click Save Team before entering a competition. Your saved team is never overwritten by this guide.',
   },
   {
     id: 'compete',
