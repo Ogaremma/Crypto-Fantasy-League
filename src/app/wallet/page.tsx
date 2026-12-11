@@ -2,7 +2,6 @@ import { redirect } from 'next/navigation';
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
 import { loadPointsWalletForCurrentUser, type PointsWalletSnapshot } from '@backend/wallet/data';
-import { loadFpWalletForCurrentUser, type FpWalletLedgerRow } from '@backend/fp-wallet/service';
 import { loadCustodialUsdcWalletForCurrentUser } from '@backend/custodial-usdc/service';
 import { formatUSDC } from '@/lib/formatters';
 import { BASE_SEPOLIA_USDC_ADDRESS } from '@/lib/custodial-usdc';
@@ -15,10 +14,6 @@ export const dynamic = 'force-dynamic';
 function fmtPts(n: number): string {
   const sign = n > 0 ? '+' : '';
   return `${sign}${n.toFixed(2)}`;
-}
-
-function fmtFpDelta(n: number): string {
-  return `${n > 0 ? '+' : ''}${n} FP`;
 }
 
 export default async function WalletPage() {
@@ -36,8 +31,7 @@ export default async function WalletPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect('/login?next=/wallet');
 
-  const [fpWallet, pointsWallet, custodialUsdc] = await Promise.all([
-    loadFpWalletForCurrentUser(),
+  const [pointsWallet, custodialUsdc] = await Promise.all([
     loadPointsWalletForCurrentUser(),
     loadCustodialUsdcWalletForCurrentUser(),
   ]);
@@ -53,110 +47,11 @@ export default async function WalletPage() {
             </div>
             <h1 className="page-title">Wallets &amp; Ledgers</h1>
             <p className="page-subtitle">
-              Fantasy Points (FP), Performance Points, and USDC are tracked separately and never mixed.
+              Performance Points and USDC are tracked separately and never mixed. Team salaries use a fixed 500-point budget that is not stored in a wallet.
             </p>
           </div>
 
-          {/* 1. Fantasy Points (FP) Wallet */}
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="section-title">Fantasy Points (FP) Budget</h2>
-              <span className="text-xs text-[var(--color-text-muted)]">
-                Legacy FP balance · Teams now use a fixed 500-point budget · Not USDC
-              </span>
-            </div>
-
-            {fpWallet.error ? (
-              <div className="card-glass border-[var(--color-negative)] p-4 text-sm text-[var(--color-negative)]">
-                {fpWallet.error}
-              </div>
-            ) : null}
-
-            <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
-              <div className="card-glass p-4 sm:p-5">
-                <div className="mb-1.5 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                  Available FP Balance
-                </div>
-                <div className="font-mono text-2xl font-bold tabular-nums text-[var(--color-text-primary)] sm:text-3xl">
-                  {fpWallet.balance} FP
-                </div>
-              </div>
-              <div className="card-glass p-4 sm:p-5">
-                <div className="mb-1.5 text-xs uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                  FP Ledger Entries
-                </div>
-                <div className="font-mono text-2xl font-bold tabular-nums text-[var(--color-text-primary)] sm:text-3xl">
-                  {fpWallet.entries.length}
-                </div>
-              </div>
-            </div>
-
-            <div className="card-glass overflow-hidden">
-              <div className="border-b border-[var(--color-border)] px-4 py-4 sm:px-5">
-                <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">FP Ledger History</h3>
-                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  Append-only FP ledger recording starting grant, earnings, losses, awards, spending, and refunds.
-                </p>
-              </div>
-              {fpWallet.entries.length === 0 ? (
-                <div className="p-6 text-center text-sm text-[var(--color-text-secondary)]">
-                  No FP ledger entries recorded yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[540px] text-sm">
-                    <thead>
-                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)]">
-                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-                          When
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-                          Type
-                        </th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-                          Reason
-                        </th>
-                        <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-                          Delta
-                        </th>
-                        <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-                          Balance After
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-border)]">
-                      {fpWallet.entries.map((entry: FpWalletLedgerRow) => (
-                        <tr key={entry.id}>
-                          <td className="px-4 py-3 text-xs text-[var(--color-text-secondary)]">
-                            {new Date(entry.createdAt).toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 text-xs capitalize text-[var(--color-text-secondary)]">
-                            {entry.entryType.replaceAll('_', ' ')}
-                          </td>
-                          <td className="px-4 py-3 text-sm text-[var(--color-text-primary)]">
-                            {entry.reason}
-                          </td>
-                          <td
-                            className={cn(
-                              'px-4 py-3 text-right font-mono text-sm',
-                              entry.delta >= 0 ? 'text-[var(--color-positive)]' : 'text-[var(--color-negative)]'
-                            )}
-                          >
-                            {fmtFpDelta(entry.delta)}
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono text-sm text-[var(--color-text-primary)]">
-                            {entry.balanceAfter} FP
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* 2. Custodial Inbuilt USDC Wallet (Base Sepolia ONLY — Signing Disabled Until KMS Ready) */}
+          {/* 1. Custodial Inbuilt USDC Wallet (Base Sepolia ONLY — Signing Disabled Until KMS Ready) */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="section-title">Custodial USDC Account (Base Sepolia)</h2>
@@ -239,12 +134,12 @@ export default async function WalletPage() {
             </div>
           </section>
 
-          {/* 3. Performance Points Wallet */}
+          {/* 2. Performance Points Wallet */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="section-title">Performance Points</h2>
               <span className="text-xs text-[var(--color-text-muted)]">
-                Competition scoring results · Not USDC · Not FP budget
+                Competition scoring results · Not USDC
               </span>
             </div>
 

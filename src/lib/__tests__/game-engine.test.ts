@@ -5,15 +5,6 @@ import {
   screenCryptoAsset,
 } from '../asset-screening';
 import { calculateFpPrice, DEFAULT_FP_PRICING_CONFIG, STARTING_BUDGET_FP } from '../fp-pricing';
-import {
-  appendFpLedgerEntry,
-  createStartingFpGrantEntry,
-  evaluateSquadBudgetEnforcement,
-  FP_LEDGER_UNIT,
-  FpLedgerError,
-  summarizeFpLedger,
-  verifyFpLedgerIntegrity,
-} from '../fp-ledger';
 import { validateSquad, SQUAD_BUDGET_FP } from '../squad-validation';
 import { scoreCoinPerformance, scoreSquad, ScoringError } from '../scoring';
 import {
@@ -29,7 +20,6 @@ import {
   PrizePoolError,
 } from '../prize-pool';
 import {
-  authorizeFpReward,
   authorizeRoleChange,
   authorizeUserStatusChange,
 } from '../admin-auth';
@@ -77,140 +67,13 @@ describe('1. Market-cap salary calculation', () => {
   });
 });
 
-describe('2. 700 FP budget enforcement & over-budget handling', () => {
+describe('2. Fixed team budget', () => {
   it('uses a fixed 500-point team budget (legacy market-cap pricing keeps its 700 calibration)', () => {
     expect(STARTING_BUDGET_FP).toBe(700);
     expect(SQUAD_BUDGET_FP).toBe(500);
   });
-
-  it('blocks additional purchases and next competition entry when unlocked squad exceeds available FP', () => {
-    const status = evaluateSquadBudgetEnforcement({
-      squadTotalFp: 740,
-      availableFp: 700,
-      isLockedEntry: false,
-    });
-    expect(status.isOverBudget).toBe(true);
-    expect(status.deficitFp).toBe(40);
-    expect(status.canPurchaseAdditional).toBe(false);
-    expect(status.canEnterNextCompetition).toBe(false);
-    expect(status.lockedEntryUnaffected).toBe(true);
-  });
-
-  it('never modifies or invalidates an already locked competition entry', () => {
-    const status = evaluateSquadBudgetEnforcement({
-      squadTotalFp: 740,
-      availableFp: 600,
-      isLockedEntry: true,
-    });
-    expect(status.isOverBudget).toBe(false);
-    expect(status.lockedEntryUnaffected).toBe(true);
-    expect(status.canPurchaseAdditional).toBe(false);
-  });
 });
 
-describe('3. FP ledger integrity (separate from performance points & USDC)', () => {
-  it('tracks starting grant, earned, lost, awarded, and spent FP with verifiable running balance', () => {
-    const start = createStartingFpGrantEntry({
-      id: 'e1',
-      userId: UUID_USER1,
-      createdAt: '2026-12-01T00:00:00Z',
-    });
-    let entries = [start];
-
-    ({ entries } = appendFpLedgerEntry(entries, {
-      id: 'e2',
-      userId: UUID_USER1,
-      entryType: 'admin_award',
-      delta: 150,
-      reason: 'Community tournament bonus',
-      idempotencyKey: 'award:1',
-      actorId: UUID_ADMIN,
-      createdAt: '2026-12-02T00:00:00Z',
-    }));
-
-    ({ entries } = appendFpLedgerEntry(entries, {
-      id: 'e3',
-      userId: UUID_USER1,
-      entryType: 'spent',
-      delta: -250,
-      reason: 'Drafted BTC character',
-      idempotencyKey: 'spend:1',
-      createdAt: '2026-12-03T00:00:00Z',
-    }));
-
-    ({ entries } = appendFpLedgerEntry(entries, {
-      id: 'e4',
-      userId: UUID_USER1,
-      entryType: 'earned',
-      delta: 50,
-      reason: 'Weekly milestone reward',
-      idempotencyKey: 'earn:1',
-      createdAt: '2026-12-04T00:00:00Z',
-    }));
-
-    ({ entries } = appendFpLedgerEntry(entries, {
-      id: 'e5',
-      userId: UUID_USER1,
-      entryType: 'lost',
-      delta: -25,
-      reason: 'Penalty adjustment',
-      idempotencyKey: 'loss:1',
-      createdAt: '2026-12-05T00:00:00Z',
-    }));
-
-    // Idempotent replay does not double-apply
-    const replay = appendFpLedgerEntry(entries, {
-      id: 'e6-dup',
-      userId: UUID_USER1,
-      entryType: 'admin_award',
-      delta: 150,
-      reason: 'Community tournament bonus',
-      idempotencyKey: 'award:1',
-      actorId: UUID_ADMIN,
-    });
-    expect(replay.replayed).toBe(true);
-    expect(replay.entries).toHaveLength(5);
-
-    const summary = summarizeFpLedger(entries);
-    expect(summary.unit).toBe(FP_LEDGER_UNIT);
-    expect(summary.startingGrant).toBe(700);
-    expect(summary.awarded).toBe(150);
-    expect(summary.spent).toBe(250);
-    expect(summary.earned).toBe(50);
-    expect(summary.lost).toBe(25);
-    expect(summary.balance).toBe(625);
-
-    const integrity = verifyFpLedgerIntegrity(entries);
-    expect(integrity.valid).toBe(true);
-    expect(integrity.computedBalance).toBe(625);
-  });
-
-  it('rejects negative balance and admin awards without administrator ID', () => {
-    const start = createStartingFpGrantEntry({ id: 'e1', userId: UUID_USER1 });
-    expect(() =>
-      appendFpLedgerEntry([start], {
-        id: 'e2',
-        userId: UUID_USER1,
-        entryType: 'spent',
-        delta: -701,
-        reason: 'Overspend',
-        idempotencyKey: 'spend:over',
-      })
-    ).toThrow(FpLedgerError);
-
-    expect(() =>
-      appendFpLedgerEntry([start], {
-        id: 'e3',
-        userId: UUID_USER1,
-        entryType: 'admin_award',
-        delta: 100,
-        reason: 'Missing actor',
-        idempotencyKey: 'award:no-actor',
-        actorId: null,
-      })
-    ).toThrow(FpLedgerError);
-  });
-});
 
 describe('4, 5, 6, 7. Five-tier teams, captain, legacy substitutes, and locked squad immutability', () => {
   const sampleCoins: Coin[] = Array.from({ length: 25 }, (_, i) => ({
@@ -554,34 +417,6 @@ describe('11. Admin authorization', () => {
         targetRole: 'super_admin',
       }).allowed
     ).toBe(false);
-  });
-
-  it('allows authorized admins to award arbitrary FP amounts with full audit fields', () => {
-    const denied = authorizeFpReward({
-      actorId: UUID_USER1,
-      actorRole: 'user',
-      recipientId: UUID_USER2,
-      amountFp: 500,
-      reason: 'Unauthorized attempt',
-    });
-    expect(denied.allowed).toBe(false);
-
-    const granted = authorizeFpReward({
-      actorId: UUID_ADMIN,
-      actorRole: 'admin',
-      recipientId: UUID_USER1,
-      amountFp: 1_000_000, // no finite admin reward cap
-      reason: 'Seasonal leaderboard championship prize',
-      timestamp: '2026-12-08T12:00:00Z',
-    });
-    expect(granted.allowed).toBe(true);
-    if (granted.allowed) {
-      expect(granted.record.administratorId).toBe(UUID_ADMIN);
-      expect(granted.record.recipientId).toBe(UUID_USER1);
-      expect(granted.record.amountFp).toBe(1_000_000);
-      expect(granted.record.reason).toBe('Seasonal leaderboard championship prize');
-      expect(granted.record.timestamp).toBe('2026-12-08T12:00:00Z');
-    }
   });
 });
 

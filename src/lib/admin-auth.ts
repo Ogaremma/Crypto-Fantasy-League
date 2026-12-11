@@ -111,63 +111,6 @@ export function authorizeFinancialAdmin(input: { actorRole: AppRole }): Authoriz
   return { allowed: true, reason: null };
 }
 
-export interface AuthorizedFpRewardRecord {
-  administratorId: string;
-  administratorRole: 'admin' | 'super_admin';
-  recipientId: string;
-  amountFp: number;
-  reason: string;
-  timestamp: string;
-}
-
-/**
- * Authorized FP reward policy:
- * - Requires admin or super_admin role (moderators and users denied).
- * - No finite admin reward balance cap.
- * - Cannot self-award.
- * - Every reward records administrator ID, recipient ID, amount, reason, and timestamp.
- */
-export function authorizeFpReward(input: {
-  actorId: string;
-  actorRole: AppRole;
-  recipientId: string;
-  amountFp: number;
-  reason: string;
-  timestamp?: string;
-}): { allowed: true; record: AuthorizedFpRewardRecord } | { allowed: false; reason: string } {
-  if (!isAdminRole(input.actorRole)) {
-    return { allowed: false, reason: 'Only authorized administrators can award Fantasy Points.' };
-  }
-  if (!isValidAuthenticatedUserId(input.actorId)) {
-    return { allowed: false, reason: 'Valid administrator ID is required.' };
-  }
-  if (!isValidAuthenticatedUserId(input.recipientId)) {
-    return { allowed: false, reason: 'Valid recipient user ID is required.' };
-  }
-  if (input.actorId === input.recipientId) {
-    return { allowed: false, reason: 'Administrators cannot award Fantasy Points to themselves.' };
-  }
-  if (!Number.isInteger(input.amountFp) || input.amountFp <= 0) {
-    return { allowed: false, reason: 'FP reward amount must be a positive integer.' };
-  }
-  const trimmedReason = (input.reason ?? '').trim();
-  if (trimmedReason.length < 3 || trimmedReason.length > 300) {
-    return { allowed: false, reason: 'FP reward reason must be between 3 and 300 characters.' };
-  }
-
-  return {
-    allowed: true,
-    record: {
-      administratorId: input.actorId,
-      administratorRole: input.actorRole,
-      recipientId: input.recipientId,
-      amountFp: input.amountFp,
-      reason: trimmedReason,
-      timestamp: input.timestamp ?? new Date().toISOString(),
-    },
-  };
-}
-
 export function authorizeUserStatusChange(input: {
   actorId: string;
   actorRole: AppRole;

@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import {
   authorizeFinancialAdmin,
-  authorizeFpReward,
   authorizeModerationAction,
   authorizeRoleChange,
   authorizeUserStatusChange,
@@ -187,18 +186,9 @@ describe('4-Tier Role Hierarchy & Security Controls', () => {
     ).toBe(false);
   });
 
-  it('Moderator can moderate community content, but is blocked from financials, FP rewards, status admin, and role grants', () => {
+  it('Moderator can moderate community content, but is blocked from financials, status admin, and role grants', () => {
     expect(authorizeModerationAction({ actorRole: 'moderator' }).allowed).toBe(true);
     expect(authorizeFinancialAdmin({ actorRole: 'moderator' }).allowed).toBe(false);
-    expect(
-      authorizeFpReward({
-        actorId: MOD_1,
-        actorRole: 'moderator',
-        recipientId: USER_1,
-        amountFp: 100,
-        reason: 'Moderator attempt',
-      }).allowed
-    ).toBe(false);
     expect(
       authorizeRoleChange({
         actorId: MOD_1,
