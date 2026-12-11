@@ -6,6 +6,7 @@ export const AUTOMATED_SCREENING_DISCLAIMER =
 export type ScreeningFlagCode =
   | 'STABLECOIN'
   | 'WRAPPED_OR_DERIVATIVE'
+  | 'FIXED_VALUE_RWA'
   | 'DUPLICATE_ASSET'
   | 'INVALID_PRICE'
   | 'INVALID_MARKET_CAP'
@@ -132,6 +133,20 @@ const SCAM_NAME_PATTERNS: RegExp[] = [
   /\b(fake|test|scam|honeypot)\b/i,
 ];
 
+/**
+ * Tokenized loans, credit and reinsurance products are priced close to a fixed
+ * value, so their price barely moves and they would hardly score. They are not
+ * stablecoins, so they are listed separately. Add new ones by provider ID.
+ */
+const FIXED_VALUE_RWA_IDS = new Set([
+  'figure-heloc', // Figure HELOC: tokenized home-equity loans (~$1)
+  'onyc', // OnRe Tokenized Reinsurance
+]);
+
+export function isFixedValueRwaAsset(asset: { providerAssetId?: string }): boolean {
+  return FIXED_VALUE_RWA_IDS.has((asset.providerAssetId ?? '').trim().toLowerCase());
+}
+
 export function isWrappedOrDerivativeAsset(asset: {
   providerAssetId?: string;
   symbol: string;
@@ -212,6 +227,10 @@ export function screenCryptoAsset(
 
   if (cfg.excludeWrappedAssets && isWrappedOrDerivativeAsset(asset)) {
     addFlag('WRAPPED_OR_DERIVATIVE', 'Wrapped, bridged, or liquid-staked derivative assets are excluded to avoid duplicate exposure.');
+  }
+
+  if (isFixedValueRwaAsset(asset)) {
+    addFlag('FIXED_VALUE_RWA', 'Tokenized loan and reinsurance products hold a near-fixed price, so they are excluded from fantasy selection.');
   }
 
   if (hasScamRiskIndicator(asset)) {
