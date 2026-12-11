@@ -75,6 +75,14 @@ describe('catalogue eligibility', () => {
     expect(outside.fpPrice).toBeNull();
   });
 
+  it('excludes tokenized fixed-value loan and reinsurance products', () => {
+    const heloc = evaluateEligibility({ ...base, providerAssetId: 'figure-heloc', symbol: 'FIGR_HELOC', name: 'Figure Heloc', currentPriceUsd: 1.002 });
+    expect(heloc.eligible).toBe(false);
+    expect(heloc.flags).toContain('FIXED_VALUE_RWA');
+    expect(evaluateEligibility({ ...base, providerAssetId: 'onyc', symbol: 'ONYC', name: 'OnRe Tokenized Reinsurance' }).eligible).toBe(false);
+    expect(evaluateEligibility({ ...base, providerAssetId: 'ondo-finance', symbol: 'ONDO', name: 'Ondo' }).eligible).toBe(true);
+  });
+
   it('excludes stablecoins by default', () => {
     const e = evaluateEligibility({ ...base, providerAssetId: 'tether', symbol: 'USDT', name: 'Tether' });
     expect(e.eligible).toBe(false);

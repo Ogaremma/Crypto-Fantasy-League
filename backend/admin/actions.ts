@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAdminProfile } from '@backend/auth/guards';
 import { APP_ROLES, isAdminRole, type AppRole } from '@shared/auth/roles';
-import { authorizeFpReward, authorizeRoleChange, authorizeUserStatusChange } from '@/lib/admin-auth';
+import { authorizeRoleChange, authorizeUserStatusChange } from '@/lib/admin-auth';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database, Json } from '@/types/database';
 
@@ -618,75 +618,3 @@ export async function updateUserStatusAction(formData: FormData): Promise<void> 
   );
 }
 
-export async function awardUserFpAction(formData: FormData): Promise<void> {
-  const { profile } = await requireAdminProfile();
-  const service = serviceClientOrRedirect('/admin/users');
-
-  const recipientId = stringField(formData, 'userId');
-  const amountRaw = stringField(formData, 'amountFp');
-  const reason = stringField(formData, 'reason');
-  const amountFp = Number(amountRaw);
-
-  const decision = authorizeFpReward({
-    actorId: profile.id,
-    actorRole: profile.role,
-    recipientId,
-    amountFp,
-    reason,
-  });
-
-  if (!decision.allowed) {
-    redirect(usersPath(decision.reason, 'error'));
-  }
-
-  const { data: target, error: targetError } = await service
-    .from('profiles')
-    .select('id')
-    .eq('id', recipientId)
-    .maybeSingle();
-
-  if (targetError || !target) {
-    redirect(usersPath('Recipient user not found.', 'error'));
-  }
-
-  const idempotencyKey = `admin_fp_award:${profile.id}:${recipientId}:${decision.record.timestamp}`;
-  const { error } = await (service.rpc as any)('admin_award_fp', {
-    p_administrator_id: decision.record.administratorId,
-    p_recipient_id: decision.record.recipientId,
-    p_amount: decision.record.amountFp,
-    p_reason: decision.record.reason,
-    p_idempotency_key: idempotencyKey,
-    p_metadata: {
-      administratorRole: decision.record.administratorRole,
-      timestamp: decision.record.timestamp,
-    },
-  });
-
-  if (error) {
-    redirect(usersPath(`Unable to award FP: ${error.message}`, 'error'));
-  }
-
-  const audited = await writeAudit(
-    profile.id,
-    profile.role,
-    'fp.admin_award',
-    'profile',
-    recipientId,
-    {
-      administrator_id: decision.record.administratorId,
-      recipient_id: decision.record.recipientId,
-      amount_fp: decision.record.amountFp,
-      reason: decision.record.reason,
-      timestamp: decision.record.timestamp,
-    }
-  );
-
-  refreshAdminPaths('/admin/users');
-  redirect(
-    usersPath(
-      audited
-        ? `Awarded ${decision.record.amountFp} FP to user.`
-        : `Awarded ${decision.record.amountFp} FP, but the audit log entry could not be written.`
-    )
-  );
-}
