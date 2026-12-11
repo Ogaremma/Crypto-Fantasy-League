@@ -24,6 +24,10 @@ const m2 = fs.readFileSync(
   path.join(process.cwd(), 'supabase/migrations/20261208000001_phase2_db_integration.sql'),
   'utf8'
 );
+const m3 = fs.readFileSync(
+  path.join(process.cwd(), 'supabase/migrations/20261211000000_five_tier_team_structure.sql'),
+  'utf8'
+);
 
 describe('Phase 2 DB Integration — 14 Required Scenarios', () => {
   it('1. First-time 700 FP wallet creation (migration + ledger)', () => {
@@ -153,23 +157,26 @@ describe('Phase 2 DB Integration — 14 Required Scenarios', () => {
     expect(m2).toContain("RAISE EXCEPTION 'Captain must be a starting character, not a substitute'");
     expect(m2).toContain("IF v_coin.is_captain = true AND v_coin.role <> 'starter' THEN");
 
+    // Five-tier teams have no substitutes; the captain just has to be in the team.
+    expect(m3).toContain("RAISE EXCEPTION 'Captain must be one of the selected coins'");
     const coins: Coin[] = [
-      { id: 'c1', symbol: 'BTC', name: 'Bitcoin', category: 'L1', coingeckoId: 'bitcoin', fpPrice: 240, isActive: true },
-      { id: 'c2', symbol: 'ETH', name: 'Ethereum', category: 'L1', coingeckoId: 'ethereum', fpPrice: 205, isActive: true },
+      { id: 'c1', symbol: 'BTC', name: 'Bitcoin', category: 'L1', coingeckoId: 'bitcoin', fpPrice: 125, isActive: true, tier: 1 },
+      { id: 'c2', symbol: 'ETH', name: 'Ethereum', category: 'L1', coingeckoId: 'ethereum', fpPrice: 124, isActive: true, tier: 1 },
     ];
     const invalid = validateSquad({
-      selectedCoinIds: ['c1', 'c2'],
+      selectedCoinIds: ['c1'],
       captainCoinId: 'c2',
-      substituteCoinIds: ['c2'],
       availableCoins: coins,
     });
     expect(invalid.isValid).toBe(false);
-    expect(invalid.errors.some((e) => e.code === 'CAPTAIN_MUST_BE_STARTER')).toBe(true);
+    expect(invalid.errors.some((e) => e.code === 'INVALID_CAPTAIN')).toBe(true);
   });
 
-  it('9. Maximum 20-character squad limit is enforced in SQL and TS', () => {
-    expect(SQUAD_MAX_SIZE).toBe(20);
+  it('9. Exactly-five-coin team size is enforced in SQL and TS (supersedes the 20-character limit)', () => {
+    expect(SQUAD_MAX_SIZE).toBe(5);
     expect(m2).toContain("LEAST(20, coalesce((SELECT (value_json)::int FROM public.app_config WHERE key = 'squad_max_size'), 20))");
+    expect(m3).toContain("IF v_count <> 5 THEN");
+    expect(m3).toContain("('squad_max_size', '5'::jsonb");
 
     const coins21: Coin[] = Array.from({ length: 21 }, (_, i) => ({
       id: `c${i + 1}`,

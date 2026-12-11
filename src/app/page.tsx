@@ -5,7 +5,7 @@ import { MarketPulse } from '@/components/market-pulse';
 const STEPS = [
   {
     title: 'Build Your Squad',
-    description: 'Pick five coins across L1, L2, DeFi, Gaming and RWA. Every choice has to earn its place.',
+    description: 'Pick five coins, one from each of five market-cap tiers, within a 500-point budget. Every choice has to earn its place.',
   },
   {
     title: 'Enter a Competition',
@@ -18,11 +18,11 @@ const STEPS = [
 ] as const;
 
 const PREVIEW = [
-  { category: 'L1', name: 'Ethereum', symbol: 'ETH', fp: 200, captain: true },
-  { category: 'L2', name: 'Arbitrum', symbol: 'ARB', fp: 120, captain: false },
-  { category: 'DeFi', name: 'Uniswap', symbol: 'UNI', fp: 140, captain: false },
-  { category: 'Gaming', name: 'The Sandbox', symbol: 'SAND', fp: 100, captain: false },
-  { category: 'RWA', name: 'Open slot', symbol: '—', fp: null, captain: false },
+  { slot: 'Tier 1', name: 'Ethereum', symbol: 'ETH', fp: 124, captain: true },
+  { slot: 'Tier 2', name: 'Chainlink', symbol: 'LINK', fp: 110, captain: false },
+  { slot: 'Tier 3', name: 'Uniswap', symbol: 'UNI', fp: 100, captain: false },
+  { slot: 'Tier 4', name: 'Arbitrum', symbol: 'ARB', fp: 90, captain: false },
+  { slot: 'Tier 5', name: 'Open slot', symbol: 'Ranks 71–100', fp: null, captain: false },
 ] as const;
 
 export default function HomePage() {
@@ -66,23 +66,23 @@ export default function HomePage() {
               <div className="mb-5 flex flex-col gap-4 border-b border-white/10 pb-5 sm:mb-6 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--color-text-muted)] sm:text-xs">Illustrative product preview</p>
-                  <h2 className="mt-1.5 text-xl font-semibold tracking-tight sm:mt-2 sm:text-2xl">Sample 700 FP lineup</h2>
-                  <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-tertiary)]">Example squad showing market-cap salaries and captain boost.</p>
+                  <h2 className="mt-1.5 text-xl font-semibold tracking-tight sm:mt-2 sm:text-2xl">Sample 500-point team</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-tertiary)]">Example team: one coin per tier, with tier salaries and a captain boost.</p>
                 </div>
                 <div className="self-start rounded-2xl border border-white/10 bg-black/20 px-4 py-2.5 sm:px-4 sm:py-3 sm:text-right">
                   <p className="text-[11px] uppercase tracking-wider text-[var(--color-text-muted)]">Budget used</p>
-                  <p className="mt-1 font-mono text-base font-semibold sm:text-lg">460 <span className="text-[var(--color-text-muted)]">/ 700 FP</span></p>
+                  <p className="mt-1 font-mono text-base font-semibold sm:text-lg">424 <span className="text-[var(--color-text-muted)]">/ 500</span></p>
                 </div>
               </div>
 
               <div className="space-y-2.5 sm:space-y-3">
                 {PREVIEW.map((slot) => (
                   <div
-                    key={slot.category}
+                    key={slot.slot}
                     className="group flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[var(--color-bg-primary)]/40 px-3.5 py-3.5 transition-all duration-300 hover:-translate-y-0.5 hover:border-white/20 hover:bg-white/[0.04] sm:gap-4 sm:px-4 sm:py-4"
                   >
                     <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-                      <span className="w-11 shrink-0 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)] sm:w-12 sm:text-xs">{slot.category}</span>
+                      <span className="w-11 shrink-0 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)] sm:w-12 sm:text-xs">{slot.slot}</span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{slot.name}</span>
@@ -95,9 +95,9 @@ export default function HomePage() {
                     </div>
                     <div className="shrink-0 text-right">
                       {slot.fp ? (
-                        <span className="font-mono text-xs text-[var(--color-text-secondary)] sm:text-sm">{slot.fp} FP</span>
+                        <span className="font-mono text-xs text-[var(--color-text-secondary)] sm:text-sm">{slot.fp}</span>
                       ) : (
-                        <span className="text-[11px] text-[var(--color-text-muted)] sm:text-xs">Needs approved FP</span>
+                        <span className="text-[11px] text-[var(--color-text-muted)] sm:text-xs">76 left to spend</span>
                       )}
                     </div>
                   </div>

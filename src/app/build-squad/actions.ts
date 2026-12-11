@@ -4,13 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getSupabaseServerClient } from '@backend/supabase/server';
 import { isSupabaseConfigured } from '@/lib/config';
+import { TEAM_SIZE } from '@/lib/tiers';
 
 const SaveDraftSquadSchema = z.object({
   squadId: z.string().uuid().optional().nullable(),
   name: z.string().trim().max(60).optional().nullable(),
   captainCoinId: z.string().uuid(),
-  coinIds: z.array(z.string().uuid()).min(1).max(20),
-  substituteCoinIds: z.array(z.string().uuid()).max(19).default([]),
+  coinIds: z.array(z.string().uuid()).length(TEAM_SIZE),
 });
 
 export type SaveDraftSquadState = {
@@ -35,15 +35,14 @@ export async function saveDraftSquadAction(
     name: formData.get('name') || null,
     captainCoinId: formData.get('captainCoinId'),
     coinIds: formData.getAll('coinIds'),
-    substituteCoinIds: formData.getAll('substituteCoinIds'),
   };
 
   const parsed = SaveDraftSquadSchema.safeParse(raw);
   if (!parsed.success) {
-    return { ok: false, message: 'Invalid squad payload. Draft squad was not saved.' };
+    return { ok: false, message: `A team needs exactly ${TEAM_SIZE} coins, one from each tier. Squad was not saved.` };
   }
 
-  const { squadId, name, captainCoinId, coinIds, substituteCoinIds } = parsed.data;
+  const { squadId, name, captainCoinId, coinIds } = parsed.data;
   const unique = new Set(coinIds);
   if (unique.size !== coinIds.length) {
     return { ok: false, message: 'Duplicate coins are not allowed.' };
@@ -51,16 +50,7 @@ export async function saveDraftSquadAction(
   if (!unique.has(captainCoinId)) {
     return { ok: false, message: 'Captain must be one of the selected coins.' };
   }
-  const uniqueSubs = [...new Set(substituteCoinIds)];
-  if (uniqueSubs.some((id) => !unique.has(id))) {
-    return { ok: false, message: 'Substitutes must be part of the selected squad.' };
-  }
-  if (uniqueSubs.includes(captainCoinId)) {
-    return { ok: false, message: 'Captain must be a starting character, not a substitute.' };
-  }
-  if (uniqueSubs.length >= coinIds.length) {
-    return { ok: false, message: 'Squad must have at least one starting character.' };
-  }
+  // Tier and budget rules are enforced by save_draft_squad against current rankings.
 
   try {
     const supabase = await getSupabaseServerClient();
@@ -74,7 +64,6 @@ export async function saveDraftSquadAction(
       p_name: name ?? null,
       p_captain_coin_id: captainCoinId,
       p_coin_ids: coinIds,
-      p_substitute_coin_ids: uniqueSubs,
     });
 
     if (error) {
