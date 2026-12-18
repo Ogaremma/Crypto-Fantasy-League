@@ -3,7 +3,7 @@ import 'server-only';
 import { getSupabaseServerClient, getSupabaseServiceClient } from '@backend/supabase/server';
 import { getCurrentUser } from '@backend/auth/guards';
 import { provisionInAppWalletForUser } from '@backend/wallet/service';
-import { isSupabaseConfigured } from '@/lib/config';
+import { assertTestnetOnly, isSupabaseConfigured } from '@/lib/config';
 import {
   BASE_SEPOLIA_CHAIN_ID,
   fetchVerifiedBaseSepoliaUsdcTransfers,
@@ -85,9 +85,10 @@ export async function loadCustodialUsdcWalletForCurrentUser(): Promise<Custodial
     if (!user) return empty;
     const supabase = await getSupabaseServerClient();
 
-    // Run wallet provisioning check and custodial ledger RPC in parallel.
+    // Run wallet provisioning check (verified emails only, matching POST /api/wallet/provision)
+    // and custodial ledger RPC in parallel.
     const [provisioned, rpcRes] = await Promise.all([
-      provisionInAppWalletForUser(user.id).catch(() => null),
+      user.email_confirmed_at ? provisionInAppWalletForUser(user.id).catch(() => null) : Promise.resolve(null),
       (supabase.rpc as any)('get_my_usdc_wallet'),
     ]);
     const { data, error } = rpcRes;
@@ -203,6 +204,10 @@ export async function verifyAndCreditBaseSepoliaDeposit(input: {
   recipientUserId: string;
 }): Promise<{ ok: true; creditedCount: number; journalIds: string[] } | { ok: false; error: string }> {
   try {
+    assertTestnetOnly('Base Sepolia USDC deposit verification');
+    if (!/^0x[a-fA-F0-9]{64}$/.test(input.txHash)) {
+      return { ok: false, error: 'Invalid Base Sepolia transaction hash.' };
+    }
     const service = getSupabaseServiceClient();
     const { data: addrRow, error: addrErr } = await service
       .from('usdc_deposit_addresses' as any)

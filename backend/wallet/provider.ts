@@ -87,7 +87,8 @@ export function getWalletProviderState(): WalletProviderState {
     return {
       provider: 'turnkey',
       configured,
-      signingEnabled: configured,
+      // Keep fail-closed until isolated Turnkey signing & quota enforcement are wired and approved.
+      signingEnabled: false,
       chainId: BASE_SEPOLIA_CHAIN_ID,
       externalWalletConnectRequired: false,
       swapsSupported: false,

@@ -11,6 +11,7 @@ import { deriveBaseAddressFromXpub } from '@backend/wallet/xpub';
 import { getTurnkeyConfig, turnkeyCreateSubOrganizationAndWallet } from '@backend/wallet/turnkey';
 
 const WALLET_SELECT = 'id, user_id, provider, provider_user_id, provider_wallet_id, address, chain_id, status';
+const WALLET_LOOKUP_SELECT = `${WALLET_SELECT}, provider_sub_org_id, provider_wallet_account_id, provisioning_state`;
 
 export type EnsuredWallet = {
   id: string;
@@ -113,11 +114,21 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
 
   try {
     const service = getSupabaseServiceClient();
-    const { data: existing, error: lookupError } = await service
-      .from('wallet_accounts')
-      .select('id, user_id, provider, address, chain_id, status')
+    const initialLookup = await (service.from('wallet_accounts') as any)
+      .select(WALLET_LOOKUP_SELECT)
       .eq('user_id', userId)
       .maybeSingle();
+    const fallbackLookup =
+      initialLookup.error &&
+      /provider_sub_org_id|provider_wallet_account_id|provisioning_state/i.test(initialLookup.error.message ?? '')
+        ? await service
+            .from('wallet_accounts')
+            .select(WALLET_SELECT)
+            .eq('user_id', userId)
+            .maybeSingle()
+        : null;
+    const existing = (fallbackLookup ? fallbackLookup.data : initialLookup.data) as EnsuredWallet | null;
+    const lookupError = fallbackLookup ? fallbackLookup.error : initialLookup.error;
 
     if (lookupError || existing?.status === 'disabled' || (existing && existing.chain_id !== BASE_SEPOLIA_CHAIN_ID)) {
       throw new Error('Wallet unavailable');
@@ -218,20 +229,51 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
         return { ok: false, status: 'not_configured', wallet, address: wallet?.address ?? null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
           message: 'Turnkey is selected but required server credentials are not configured.' };
       }
-      const existingAny = existing as any;
-      if (existingAny?.status === 'pending' && (existingAny.provider_wallet_id || existingAny.provider_sub_org_id)) {
+      const hasPartialTurnkeyRefs = Boolean(
+        existing?.provider === 'turnkey' &&
+        (existing.status === 'pending' || existing.status === 'failed') &&
+        (existing.provider_wallet_id ||
+          existing.provider_sub_org_id ||
+          existing.provider_user_id ||
+          existing.provisioning_state === 'provisioned')
+      );
+      if (hasPartialTurnkeyRefs) {
         // Partial prior provisioning detected; do not create a duplicate sub-org/wallet.
-        return { ok: false, status: 'integration_pending', wallet: existing as EnsuredWallet, address: existingAny.address ?? null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
+        return { ok: false, status: 'integration_pending', wallet: existing, address: existing?.address ?? null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
           message: 'Turnkey wallet provisioning is partially complete and requires reconciliation; no duplicate sub-organization was created.' };
       }
 
+      const { data: existingDeposit, error: existingDepositErr } = await service
+        .from('usdc_deposit_addresses' as any)
+        .select('deposit_address')
+        .eq('user_id', userId)
+        .eq('chain_id', BASE_SEPOLIA_CHAIN_ID)
+        .maybeSingle<{ deposit_address: string }>();
+      if (existingDepositErr || existingDeposit?.deposit_address) {
+        return {
+          ok: false,
+          status: 'error',
+          wallet: existing,
+          address: null,
+          chainId: BASE_SEPOLIA_CHAIN_ID,
+          provider: providerState.provider,
+          message: existingDeposit?.deposit_address
+            ? 'Existing deposit address requires reconciliation; no duplicate Turnkey sub-organization was created.'
+            : 'Unable to verify existing deposit address before Turnkey provisioning.',
+        };
+      }
+
       // Mark pending before remote call (best-effort idempotency marker). Reuse existing row.
-      await (service.from('wallet_accounts') as any).upsert({
+      const { error: pendingErr } = await (service.from('wallet_accounts') as any).upsert({
         user_id: userId,
         provider: 'turnkey',
         chain_id: BASE_SEPOLIA_CHAIN_ID,
         status: 'pending',
       }, { onConflict: 'user_id' });
+      if (pendingErr) {
+        return { ok: false, status: 'error', wallet: existing, address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
+          message: 'Unable to persist pending wallet state before Turnkey provisioning.' };
+      }
 
       let provision;
       try {
@@ -246,49 +288,68 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
           }],
           rootQuorumThreshold: 1,
         });
-      } catch (e) {
+      } catch {
         await (service.from('wallet_accounts') as any).update({ status: 'failed', last_error: 'turnkey_provisioning_failed' }).eq('user_id', userId);
         return { ok: false, status: 'error', wallet: await readWallet(userId), address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
           message: 'Turnkey wallet provisioning failed. No address was assigned.' };
       }
 
-      // Persist public metadata only. Never store private keys.
-      const update: Record<string, unknown> = {
+      // Record public Turnkey refs while still pending so retries cannot spawn duplicate sub-orgs if binding fails.
+      const pendingRefs: Record<string, unknown> = {
         provider: 'turnkey',
         provider_user_id: provision.subOrganizationId,
         provider_wallet_id: provision.walletId,
-        address: provision.address,
         chain_id: BASE_SEPOLIA_CHAIN_ID,
-        status: 'ready',
+        status: 'pending',
         key_version: provision.keyVersion ? Number(provision.keyVersion) : null,
         signing_provider: 'turnkey',
         signing_enabled: false,
-        last_error: null,
       };
-      // Optional columns added by pending migration; ignore schema-cache errors by retrying minimal update.
-      const { error: upErr } = await (service.from('wallet_accounts') as any).update(update).eq('user_id', userId);
-      if (upErr) {
+      const { error: refErr } = await (service.from('wallet_accounts') as any).update(pendingRefs).eq('user_id', userId);
+      if (refErr) {
         await (service.from('wallet_accounts') as any).update({
           provider: 'turnkey', provider_user_id: provision.subOrganizationId, provider_wallet_id: provision.walletId,
-          address: provision.address, chain_id: BASE_SEPOLIA_CHAIN_ID, status: 'ready', last_error: null,
+          chain_id: BASE_SEPOLIA_CHAIN_ID, status: 'pending',
         }).eq('user_id', userId);
       }
-      // Best-effort extended metadata (columns may not exist in current production schema).
+
+      // Bind the Turnkey address in usdc_deposit_addresses and initialize ledger accounts atomically.
+      const { data: assignedAddr, error: assignErr } = await (service.rpc as any)('assign_user_deposit_address', {
+        p_user_id: userId,
+        p_deposit_address: provision.address,
+        p_key_provider: 'turnkey',
+        p_derivation_ref: provision.walletId,
+      });
+      if (assignErr || typeof assignedAddr !== 'string' || assignedAddr.toLowerCase() !== provision.address.toLowerCase()) {
+        await (service.from('wallet_accounts') as any).update({
+          status: 'pending',
+          last_error: 'turnkey_deposit_binding_failed',
+        }).eq('user_id', userId);
+        return {
+          ok: false,
+          status: 'error',
+          wallet: await readWallet(userId),
+          address: null,
+          chainId: BASE_SEPOLIA_CHAIN_ID,
+          provider: providerState.provider,
+          message: 'Turnkey wallet was created but deposit address binding failed. Reconciliation required; no duplicate sub-organization was created.',
+        };
+      }
+
+      // Best-effort extended metadata (columns added by migration 20261214000012).
       try {
         await (service.from('wallet_accounts') as any).update({
           provider_wallet_account_id: provision.walletAccountId || null,
           provider_sub_org_id: provision.subOrganizationId,
           provisioning_state: 'provisioned',
           provisioned_at: new Date().toISOString(),
+          last_error: null,
         }).eq('user_id', userId);
       } catch {}
 
       const refreshed = await readWallet(userId);
-      if (!refreshed?.address || refreshed.address.toLowerCase() !== provision.address.toLowerCase()) {
-        return { ok: false, status: 'error', wallet: refreshed, address: refreshed?.address ?? null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
-          message: 'Turnkey wallet was created but local binding verification failed. No existing address was replaced.' };
-      }
-      return { ok: true, status: 'ready', wallet: refreshed, address: refreshed.address, chainId: BASE_SEPOLIA_CHAIN_ID, provider: 'turnkey',
+      await checkBinding(refreshed, assignedAddr);
+      return { ok: true, status: 'ready', wallet: refreshed, address: assignedAddr, chainId: BASE_SEPOLIA_CHAIN_ID, provider: 'turnkey',
         message: 'Turnkey in-app wallet provisioned (signing remains fail-closed until approved).' };
     }
 
