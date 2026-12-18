@@ -7,6 +7,7 @@ import type { AuthState } from '@shared/auth/action-state';
 import {
   isValidUsernameFormat,
   isReservedUsername,
+  sanitizeNextPath,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
 } from '@shared/auth/validation';
@@ -25,10 +26,13 @@ type Availability =
 export function OnboardingForm({
   initialUsername = '',
   initialDisplayName = '',
+  nextPath,
 }: {
   initialUsername?: string;
   initialDisplayName?: string;
+  nextPath?: string;
 }) {
+  const safeNextPath = sanitizeNextPath(nextPath);
   const [state, formAction] = useFormState(completeOnboardingAction, initialState);
   const [username, setUsername] = useState(initialUsername);
   const [displayName, setDisplayName] = useState(initialDisplayName);
@@ -119,6 +123,7 @@ export function OnboardingForm({
 
   return (
     <form action={formAction} className="space-y-5" noValidate>
+      <input type="hidden" name="next" value={safeNextPath} />
       {state.message ? (
         <div
           role="alert"

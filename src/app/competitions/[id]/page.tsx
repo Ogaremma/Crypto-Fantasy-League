@@ -1,8 +1,13 @@
 import { notFound } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/config';
-import { getSupabaseServerClient } from '@backend/supabase/server';
-import { loadDraftSquadForCurrentUser } from '@backend/squad/data';
-import { getMyCompetitionEntry, getPublicCompetitionById, listCompetitionEntries } from '@backend/competitions/data';
+import { getCurrentUser } from '@backend/auth/guards';
+import { isFiveTierDraftReady, loadDraftSquadForCurrentUser } from '@backend/squad/data';
+import {
+  getMyCompetitionEntry,
+  getPublicCompetitionById,
+  listCompetitionEntries,
+  listVerifiedAdminContributions,
+} from '@backend/competitions/data';
 import { loadLeaderboard } from '@backend/leaderboard/data';
 import CompetitionDetailClient from './CompetitionDetailClient';
 
@@ -10,22 +15,21 @@ export const dynamic = 'force-dynamic';
 
 export default async function CompetitionDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  let viewerUserId: string | null = null;
-  if (isSupabaseConfigured()) {
-    const supabase = await getSupabaseServerClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    viewerUserId = user?.id ?? null;
-  }
+  const user = isSupabaseConfigured() ? await getCurrentUser() : null;
+  const viewerUserId = user?.id ?? null;
 
-  const [competitionRes, entriesRes, myEntryRes, squad, leaderboard] = await Promise.all([
+  const [competitionRes, entriesRes, myEntryRes, squad, leaderboard, adminContributions] = await Promise.all([
     getPublicCompetitionById(id),
     listCompetitionEntries(id, viewerUserId),
     getMyCompetitionEntry(id),
-    isSupabaseConfigured() ? loadDraftSquadForCurrentUser() : Promise.resolve(null),
-    loadLeaderboard(id),
+    viewerUserId ? loadDraftSquadForCurrentUser({ syncTiers: false }) : Promise.resolve(null),
+    loadLeaderboard(id, { strictCompetitionId: true }),
+    listVerifiedAdminContributions(id),
   ]);
 
   if (competitionRes.configured && !competitionRes.competition && !competitionRes.error) notFound();
+
+  const hasReadySquad = squad ? isFiveTierDraftReady(squad.draftSquad, squad.coins) : false;
 
   return (
     <CompetitionDetailClient
@@ -34,11 +38,12 @@ export default async function CompetitionDetailPage({ params }: { params: Promis
       entries={entriesRes.entries}
       myEntry={myEntryRes.entry}
       authenticated={myEntryRes.authenticated}
-      hasReadySquad={!!squad?.draftSquad && !!squad.draftSquad.captainCoinId && squad.draftSquad.coins.length >= 1}
-      squadError={squad?.error ?? (!isSupabaseConfigured() ? 'Supabase not configured; squad status unavailable.' : null)}
+      hasReadySquad={hasReadySquad}
+      squadError={squad?.error ?? (!isSupabaseConfigured() ? 'Supabase not configured; team status unavailable.' : null)}
       draftSquad={squad?.draftSquad ?? null}
       coins={squad?.coins ?? []}
       leaderboard={leaderboard}
+      adminContributions={adminContributions}
     />
   );
 }

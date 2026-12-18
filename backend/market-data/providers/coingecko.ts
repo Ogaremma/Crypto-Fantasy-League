@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { env } from '@/lib/config';
+import { inferCanonicalCategory } from '@/lib/core-characters';
 import { isStablecoinAsset } from '@/lib/stablecoins';
 import type { MarketAsset, MarketAssetDetail, MarketCatalogueQuery, MarketCatalogueResult, MarketDataProvider } from '../types';
 
@@ -37,6 +38,25 @@ type CGDetail = {
 
 const PROVIDER = 'coingecko' as const;
 
+/**
+ * Short process-local cooldown when CoinGecko returns HTTP 429 so we stop
+ * hammering the upstream rate limit and immediately fall back to stale cache.
+ */
+let rateLimitedUntilMs = 0;
+
+export function resetCoinGeckoRateLimitState(): void {
+  rateLimitedUntilMs = 0;
+}
+
+export class CoinGeckoRateLimitError extends Error {
+  readonly retryAfterMs: number;
+  constructor(message: string, retryAfterMs: number) {
+    super(message);
+    this.name = 'CoinGeckoRateLimitError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 function baseUrl(): string {
   return (process.env.COINGECKO_BASE_URL || 'https://api.coingecko.com/api/v3').replace(/\/$/, '');
 }
@@ -50,7 +70,29 @@ function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function fetchJson<T>(path: string, params: Record<string, string | number | undefined>, opts?: { timeoutMs?: number; retries?: number }): Promise<T> {
+function parseRetryAfterMs(headerValue: string | null): number {
+  if (!headerValue) return 25_000;
+  const secs = Number(headerValue);
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(60_000, Math.max(5_000, Math.round(secs * 1000)));
+  }
+  return 25_000;
+}
+
+async function fetchJson<T>(
+  path: string,
+  params: Record<string, string | number | undefined>,
+  opts?: { timeoutMs?: number; retries?: number }
+): Promise<T> {
+  const now = Date.now();
+  if (now < rateLimitedUntilMs) {
+    const remainingMs = rateLimitedUntilMs - now;
+    throw new CoinGeckoRateLimitError(
+      `CoinGecko rate limit cooldown active (${Math.ceil(remainingMs / 1000)}s remaining).`,
+      remainingMs
+    );
+  }
+
   const url = new URL(`${baseUrl()}${path}`);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
@@ -63,8 +105,9 @@ async function fetchJson<T>(path: string, params: Record<string, string | number
     if (headerName === 'x-cg-demo-api-key') url.searchParams.set('x_cg_demo_api_key', key);
   }
 
-  const timeoutMs = opts?.timeoutMs ?? Number(process.env.MARKET_DATA_TIMEOUT_MS ?? 10000);
-  const retries = opts?.retries ?? 2;
+  const configuredTimeout = Number(process.env.MARKET_DATA_TIMEOUT_MS ?? 6000);
+  const timeoutMs = opts?.timeoutMs ?? (Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? Math.min(15_000, configuredTimeout) : 6000);
+  const retries = opts?.retries ?? 1;
   let lastErr: unknown;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -72,10 +115,18 @@ async function fetchJson<T>(path: string, params: Record<string, string | number
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(url.toString(), { headers, signal: ctrl.signal, cache: 'no-store' });
-      if (res.status === 429 || (res.status >= 500 && res.status <= 599)) {
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+        rateLimitedUntilMs = Date.now() + retryAfterMs;
+        throw new CoinGeckoRateLimitError(
+          `CoinGecko rate limit exceeded (429). Cooling down for ${Math.ceil(retryAfterMs / 1000)}s.`,
+          retryAfterMs
+        );
+      }
+      if (res.status >= 500 && res.status <= 599) {
         lastErr = new Error(`CoinGecko error ${res.status}`);
         if (attempt < retries) {
-          await sleep(Math.min(4000, 400 * (attempt + 1) * (attempt + 1)));
+          await sleep(Math.min(1500, 350 * (attempt + 1)));
           continue;
         }
       }
@@ -85,9 +136,12 @@ async function fetchJson<T>(path: string, params: Record<string, string | number
       }
       return (await res.json()) as T;
     } catch (err) {
+      if (err instanceof CoinGeckoRateLimitError) {
+        throw err;
+      }
       lastErr = err;
       if (attempt < retries) {
-        await sleep(Math.min(4000, 400 * (attempt + 1) * (attempt + 1)));
+        await sleep(Math.min(1500, 350 * (attempt + 1)));
         continue;
       }
       throw err;
@@ -168,15 +222,21 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
       const ids = coins.map((c) => c.id);
       const start = (page - 1) * perPage;
       const pageIds = ids.slice(start, start + perPage);
-      const assets = pageIds.length ? await this.getAssetsByIds(pageIds) : [];
+      const fetched = pageIds.length ? await this.getAssetsByIds(pageIds) : [];
+      const assets = fetched.map((a) => ({
+        ...a,
+        category: a.category ?? inferCanonicalCategory(a.symbol, a.providerAssetId),
+      }));
       return { assets, page, perPage, hasMore: start + perPage < ids.length, fetchedAt, provider: PROVIDER };
     }
 
     const cgCategory = categoryToCgSlug(query.category);
+    const isMomentumSort = query.sort === 'change_desc' || query.sort === 'change_asc';
+    const fetchPerPage = isMomentumSort && page === 1 ? Math.min(250, Math.max(perPage, 50)) : perPage;
     const raw = await fetchJson<CGMarket[]>('/coins/markets', {
       vs_currency: 'usd',
       order: sortToCg(query.sort),
-      per_page: perPage,
+      per_page: fetchPerPage,
       page,
       sparkline: 'false',
       price_change_percentage: '24h',
@@ -186,12 +246,23 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
     let assets = (raw ?? [])
       .map(validAsset)
       .filter((a): a is MarketAsset => !!a)
-      .map((a) => (query.category ? { ...a, category: query.category } : a));
+      .map((a) => ({
+        ...a,
+        category: query.category ?? inferCanonicalCategory(a.symbol, a.providerAssetId),
+      }));
 
-    if (query.sort === 'change_desc') assets = assets.sort((a, b) => (b.change24hPct ?? -Infinity) - (a.change24hPct ?? -Infinity));
-    if (query.sort === 'change_asc') assets = assets.sort((a, b) => (a.change24hPct ?? Infinity) - (b.change24hPct ?? Infinity));
+    if (query.sort === 'change_desc') {
+      assets = assets
+        .sort((a, b) => (b.change24hPct ?? -Infinity) - (a.change24hPct ?? -Infinity))
+        .slice(0, perPage);
+    }
+    if (query.sort === 'change_asc') {
+      assets = assets
+        .sort((a, b) => (a.change24hPct ?? Infinity) - (b.change24hPct ?? Infinity))
+        .slice(0, perPage);
+    }
 
-    return { assets, page, perPage, hasMore: (raw ?? []).length === perPage, fetchedAt, provider: PROVIDER };
+    return { assets, page, perPage, hasMore: (raw ?? []).length >= fetchPerPage, fetchedAt, provider: PROVIDER };
   }
 
   async getAssetDetail(providerAssetId: string): Promise<MarketAssetDetail | null> {
@@ -242,11 +313,16 @@ export class CoinGeckoMarketDataProvider implements MarketDataProvider {
   }
 }
 
+let sharedProvider: CoinGeckoMarketDataProvider | null = null;
+
 export function getMarketDataProvider(): MarketDataProvider {
   const provider = (process.env.MARKET_DATA_PROVIDER || 'coingecko').toLowerCase();
   if (provider !== 'coingecko') {
     throw new Error(`Unsupported MARKET_DATA_PROVIDER: ${provider}`);
   }
   void env.NEXT_PUBLIC_SUPABASE_URL;
-  return new CoinGeckoMarketDataProvider();
+  if (!sharedProvider) {
+    sharedProvider = new CoinGeckoMarketDataProvider();
+  }
+  return sharedProvider;
 }

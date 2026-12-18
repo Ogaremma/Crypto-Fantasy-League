@@ -21,7 +21,7 @@ const m3 = fs.readFileSync(
   'utf8'
 );
 
-describe('Phase 2 DB Integration — 14 Required Scenarios', () => {
+describe('Phase 2 DB Integration — Required Scenarios', () => {
   it('7. Starter/substitute persistence is wired across schema, save_draft_squad, get_my_draft_squad, and join_competition', () => {
     expect(m1).toContain("ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'starter'");
     expect(m2).toContain('p_substitute_coin_ids UUID[] DEFAULT ARRAY[]::UUID[]');
@@ -30,7 +30,7 @@ describe('Phase 2 DB Integration — 14 Required Scenarios', () => {
     expect(m2).toContain('INSERT INTO public.squad_coins (squad_id, coin_id, category, fp_price_snapshot, is_captain, role)');
   });
 
-  it('8. Captain validation enforces captain-must-be-starter in DB constraint, RPCs, and TS', () => {
+  it('8. Captain validation enforces captain rules in DB constraint, RPCs, and TS', () => {
     expect(m1).toContain("CHECK (NOT (is_captain = true AND role = 'substitute'))");
     expect(m2).toContain("IF p_captain_coin_id = ANY(v_sub_ids) THEN");
     expect(m2).toContain("RAISE EXCEPTION 'Captain must be a starting character, not a substitute'");

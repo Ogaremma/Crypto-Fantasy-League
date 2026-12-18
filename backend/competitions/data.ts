@@ -1,9 +1,13 @@
 import 'server-only';
 
-import { getSupabaseServiceClient } from '@backend/supabase/server';
-import { getSupabaseServerClient } from '@backend/supabase/server';
+import { getSupabaseServiceClient, getSupabaseServerClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 import { redactBlindDraftEntries } from '@/lib/competitions/lifecycle';
+import {
+  filterPublicCompetitions,
+  isTestCompetition,
+} from '@shared/competitions/public-visibility';
 
 export type CompetitionRow = {
   id: string;
@@ -20,10 +24,31 @@ export type CompetitionRow = {
   competition_ends_at: string;
   prize_pool: string;
   platform_fee: string;
+  admin_prize_pool?: string | number | null;
+  escrow_competition_id?: string | number | null;
+  min_entry_stake?: string | number | null;
+  max_entry_stake?: string | number | null;
+  squad_persistence?: 'persist' | 'reset' | null;
   is_published: boolean;
   published_at: string | null;
   is_finalized: boolean;
   is_settled: boolean;
+  is_test?: boolean;
+  created_at: string;
+};
+
+export type VerifiedAdminContributionRow = {
+  id: string;
+  competition_id: string;
+  escrow_competition_id: string | number | null;
+  admin_wallet_address: string;
+  contract_address: string;
+  chain_id: number;
+  tx_hash: string;
+  block_number: number;
+  confirmations: number;
+  amount_base_units: string;
+  verification_status: 'verified_onchain' | 'refunded_onchain';
   created_at: string;
 };
 
@@ -40,19 +65,30 @@ export type CompetitionEntryRow = {
 
 export type CompetitionListResult = { configured: boolean; competitions: CompetitionRow[]; error: string | null };
 
+async function getPublicReadClient() {
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return getSupabaseServiceClient();
+  }
+  return getSupabaseServerClient();
+}
+
 export async function listPublicCompetitions(): Promise<CompetitionListResult> {
   if (!isSupabaseConfigured()) return { configured: false, competitions: [], error: 'Supabase is not configured.' };
   try {
-    const supabase = getSupabaseServiceClient();
+    const supabase = await getPublicReadClient();
     const { data, error } = await supabase
       .from('competitions')
-      .select('id,name,description,frequency,status,entry_fee,max_participants,current_participants,registration_opens_at,registration_closes_at,competition_starts_at,competition_ends_at,prize_pool,platform_fee,is_published,published_at,is_finalized,is_settled,created_at')
+      .select('*')
       .eq('is_published', true)
       .not('status', 'in', '("cancelled","paused")')
       .order('competition_starts_at', { ascending: true })
       .limit(100);
     if (error) return { configured: true, competitions: [], error: `Failed to load competitions: ${error.message}` };
-    return { configured: true, competitions: (data ?? []) as CompetitionRow[], error: null };
+    return {
+      configured: true,
+      competitions: filterPublicCompetitions((data ?? []) as unknown as CompetitionRow[]),
+      error: null,
+    };
   } catch (err) {
     return { configured: true, competitions: [], error: err instanceof Error ? err.message : 'Failed to load competitions.' };
   }
@@ -61,16 +97,21 @@ export async function listPublicCompetitions(): Promise<CompetitionListResult> {
 export async function getPublicCompetitionById(id: string): Promise<{ configured: boolean; competition: CompetitionRow | null; error: string | null }> {
   if (!isSupabaseConfigured()) return { configured: false, competition: null, error: 'Supabase is not configured.' };
   try {
-    const supabase = getSupabaseServiceClient();
+    const supabase = await getPublicReadClient();
     const { data, error } = await supabase
       .from('competitions')
-      .select('id,name,description,frequency,status,entry_fee,max_participants,current_participants,registration_opens_at,registration_closes_at,competition_starts_at,competition_ends_at,prize_pool,platform_fee,is_published,published_at,is_finalized,is_settled,created_at')
+      .select('*')
       .eq('id', id)
       .eq('is_published', true)
       .not('status', 'in', '("cancelled","paused")')
       .maybeSingle();
     if (error) return { configured: true, competition: null, error: `Failed to load competition: ${error.message}` };
-    return { configured: true, competition: (data as CompetitionRow | null) ?? null, error: null };
+    const competition = (data as CompetitionRow | null) ?? null;
+    return {
+      configured: true,
+      competition: competition && !isTestCompetition(competition) ? competition : null,
+      error: null,
+    };
   } catch (err) {
     return { configured: true, competition: null, error: err instanceof Error ? err.message : 'Failed to load competition.' };
   }
@@ -82,7 +123,7 @@ export async function listCompetitionEntries(
 ): Promise<{ entries: CompetitionEntryRow[]; error: string | null }> {
   if (!isSupabaseConfigured()) return { entries: [], error: 'Supabase is not configured.' };
   try {
-    const supabase = getSupabaseServiceClient();
+    const supabase = await getPublicReadClient();
     const [{ data: comp }, { data, error }] = await Promise.all([
       supabase
         .from('competitions')
@@ -127,13 +168,33 @@ export async function listCompetitionEntries(
 export async function getMyCompetitionEntry(competitionId: string): Promise<{ entry: any | null; error: string | null; authenticated: boolean }> {
   if (!isSupabaseConfigured()) return { entry: null, error: null, authenticated: false };
   try {
-    const supabase = await getSupabaseServerClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getCurrentUser();
     if (!user) return { entry: null, error: null, authenticated: false };
+    const supabase = await getSupabaseServerClient();
     const { data, error } = await (supabase.rpc as any)('get_my_competition_entry', { p_competition_id: competitionId });
     if (error) return { entry: null, error: `Failed to load your entry: ${error.message}`, authenticated: true };
     return { entry: data ?? null, error: null, authenticated: true };
   } catch (err) {
     return { entry: null, error: err instanceof Error ? err.message : 'Failed to load your entry.', authenticated: false };
+  }
+}
+
+export async function listVerifiedAdminContributions(
+  competitionId: string
+): Promise<VerifiedAdminContributionRow[]> {
+  if (!isSupabaseConfigured()) return [];
+  try {
+    const supabase = await getPublicReadClient();
+    const { data, error } = await (supabase.from('competition_admin_contributions' as any) as any)
+      .select(
+        'id,competition_id,escrow_competition_id,admin_wallet_address,contract_address,chain_id,tx_hash,block_number,confirmations,amount_base_units,verification_status,created_at'
+      )
+      .eq('competition_id', competitionId)
+      .order('created_at', { ascending: false })
+      .limit(25);
+    if (error) return [];
+    return (data ?? []) as VerifiedAdminContributionRow[];
+  } catch {
+    return [];
   }
 }

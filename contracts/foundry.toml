@@ -8,6 +8,10 @@ optimizer = true
 optimizer_runs = 200
 via_ir = true
 
+[profile.default.invariant]
+runs = 64
+depth = 30
+
 [profile.ci]
 fuzz = { runs = 10000 }
 
@@ -18,9 +22,8 @@ bracket_spacing = true
 int_types = "long"
 
 [rpc_endpoints]
-base_sepolia = "${SEPOLIA_RPC_URL}"
-base_mainnet = "${MAINNET_RPC_URL}"
+base_sepolia = "${BASE_SEPOLIA_RPC_URL}"
 
 [etherscan]
-base_sepolia = { key = "${BASESCAN_API_KEY}", url = "https://api-sepolia.basescan.org/api" }
-base_mainnet = { key = "${BASESCAN_API_KEY}", url = "https://api.basescan.org/api" }
+# Etherscan V2 unified API for Base Sepolia (chainId 84532) — Base Mainnet intentionally omitted.
+base_sepolia = { key = "${BASESCAN_API_KEY}", chain = 84532, url = "https://api.etherscan.io/v2/api?chainid=84532" }

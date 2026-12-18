@@ -11,7 +11,13 @@ import {
   isProtectedPath,
   matchesPrefix,
 } from '@shared/auth/route-access';
+import { sanitizeNextPath } from '@shared/auth/validation';
 import type { Database } from '@/types/database';
+import { fetchSupabaseWithTimeout } from '@backend/supabase/fetch';
+
+function hasSupabaseAuthCookie(request: NextRequest): boolean {
+  return request.cookies.getAll().some((c) => c.name.startsWith('sb-'));
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -22,12 +28,22 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const protectedRoute = isProtectedPath(pathname);
+  const authRoute = isAuthPath(pathname);
+
+  // Fast path: anonymous visitors on public routes with no Supabase session cookie
+  // do not need a blocking Supabase Auth network round-trip in middleware.
+  if (!protectedRoute && !authRoute && !hasSupabaseAuthCookie(request)) {
+    return NextResponse.next();
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient<Database>(
     getSupabaseUrl() as string,
     getSupabasePublishableKey() as string,
     {
+      global: { fetch: fetchSupabaseWithTimeout },
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -48,7 +64,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && isProtectedPath(pathname)) {
+  if (!user && protectedRoute) {
     const url = request.nextUrl.clone();
     const redirect = buildLoginRedirect(pathname, search);
     const parsed = new URL(redirect, request.url);
@@ -58,7 +74,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (user && !user.email_confirmed_at) {
-    if (isProtectedPath(pathname) || isAuthPath(pathname)) {
+    if (protectedRoute || authRoute) {
       const url = request.nextUrl.clone();
       url.pathname = '/verify-email';
       url.search = user.email ? `?email=${encodeURIComponent(user.email)}` : '';
@@ -66,25 +82,31 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  if (user && (isProtectedPath(pathname) || isAuthPath(pathname)) && !matchesPrefix(pathname, '/auth/signout')) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('status')
-      .eq('id', user.id)
-      .maybeSingle();
+  // Run profile status and MFA assurance checks in parallel instead of serially.
+  if (user && (protectedRoute || authRoute)) {
+    const needProfileCheck = !matchesPrefix(pathname, '/auth/signout');
+    const needMfaCheck = protectedRoute && !matchesPrefix(pathname, '/mfa-challenge');
 
-    if (profile && profile.status !== 'active') {
+    const [profileRes, assuranceRes] = await Promise.all([
+      needProfileCheck
+        ? supabase.from('profiles').select('status').eq('id', user.id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      needMfaCheck
+        ? supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    if (profileRes.data && profileRes.data.status !== 'active') {
       const url = request.nextUrl.clone();
       url.pathname = '/auth/signout';
       url.search = '?reason=account_unavailable';
       return NextResponse.redirect(url);
     }
-  }
 
-  if (user && isProtectedPath(pathname) && !matchesPrefix(pathname, '/mfa-challenge')) {
-    const { data: assurance } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-
-    if (assurance?.nextLevel === 'aal2' && assurance.currentLevel !== 'aal2') {
+    if (
+      assuranceRes.data?.nextLevel === 'aal2' &&
+      assuranceRes.data.currentLevel !== 'aal2'
+    ) {
       const url = request.nextUrl.clone();
       url.pathname = '/mfa-challenge';
       url.search = `?next=${encodeURIComponent(`${pathname}${search}`)}`;
@@ -92,10 +114,14 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  if (user && isAuthPath(pathname)) {
+  if (user && authRoute) {
+    const destination = new URL(
+      sanitizeNextPath(request.nextUrl.searchParams.get('next')),
+      request.url
+    );
     const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
-    url.search = '';
+    url.pathname = destination.pathname;
+    url.search = destination.search;
     return NextResponse.redirect(url);
   }
 
@@ -105,9 +131,9 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Run on application routes only. Skip Next internals, static files and
-     * image optimisation.
+     * Run on application routes only. Skip Next internals, static files,
+     * public/internal APIs (which enforce their own auth/rate-limiting), and images.
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/market/|api/internal/|api/username/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map)$).*)',
   ],
 };

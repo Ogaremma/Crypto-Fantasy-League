@@ -22,14 +22,16 @@ const APP_NAV_LINKS: Array<{ key: AppNavKey; href: string; label: string; deskto
   { key: 'build-squad', href: '/build-squad', label: 'Build Squad', desktopDefault: true },
   { key: 'leaderboard', href: '/leaderboard', label: 'Leaderboard', desktopDefault: true },
   { key: 'entries', href: '/entries', label: 'My Entries', desktopDefault: true },
-  { key: 'wallet', href: '/wallet', label: 'Wallet', desktopDefault: false },
+  { key: 'wallet', href: '/wallet', label: 'Wallet', desktopDefault: true },
   { key: 'settings', href: '/settings', label: 'Settings', desktopDefault: false },
 ];
 
 const LANDING_NAV_LINKS = [
-  { href: '#how-it-works', label: 'How it works', anchor: true },
+  { href: '/build-squad', label: 'Build Squad', anchor: false },
   { href: '/competitions', label: 'Competitions', anchor: false },
   { href: '/leaderboard', label: 'Leaderboard', anchor: false },
+  { href: '#how-it-works', label: 'How to Play', anchor: true },
+  { href: '/help', label: 'Rules', anchor: false },
 ];
 
 export function AppHeader({
@@ -189,7 +191,7 @@ export function AppHeader({
                 DEMO MODE
               </div>
             ) : null}
-            <AccountNav compact={compactAccount} />
+            <AccountNav compact={compactAccount} variant={variant} />
           </div>
         </div>
       </div>

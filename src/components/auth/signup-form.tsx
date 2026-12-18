@@ -9,6 +9,7 @@ import {
   getPasswordStrength,
   isValidUsernameFormat,
   isReservedUsername,
+  sanitizeNextPath,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
 } from "@shared/auth/validation";
@@ -25,7 +26,8 @@ type Availability =
 
 const initialState: AuthState = { status: "idle" };
 
-export function SignUpForm() {
+export function SignUpForm({ nextPath }: { nextPath?: string }) {
+  const safeNextPath = sanitizeNextPath(nextPath);
   const [state, formAction] = useFormState(signUpAction, initialState);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -133,6 +135,7 @@ export function SignUpForm() {
 
   return (
     <form action={formAction} className="space-y-5" noValidate>
+      <input type="hidden" name="next" value={safeNextPath} />
       {state.message ? (
         <div
           role="alert"
@@ -255,7 +258,14 @@ export function SignUpForm() {
 
       <p className="text-center text-sm text-[var(--color-text-tertiary)]">
         Already have an account?{" "}
-        <Link href="/login" className="font-semibold text-[var(--color-text-primary)] underline-offset-4 hover:underline">
+        <Link
+          href={
+            safeNextPath === "/dashboard"
+              ? "/login"
+              : `/login?next=${encodeURIComponent(safeNextPath)}`
+          }
+          className="font-semibold text-[var(--color-text-primary)] underline-offset-4 hover:underline"
+        >
           Log in
         </Link>
       </p>

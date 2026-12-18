@@ -7,13 +7,18 @@ export const metadata: Metadata = {
   description: 'Create your Crypto Fantasy League account with email or Google.',
 };
 
-export default function SignUpPage() {
+export default async function SignUpPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const sp = await searchParams;
   return (
     <AuthShell
       title="Create your account"
       subtitle="Set up your profile in under a minute. No wallet extension or seed phrase required."
     >
-      <SignUpForm />
+      <SignUpForm nextPath={sp.next} />
     </AuthShell>
   );
 }

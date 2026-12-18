@@ -131,13 +131,17 @@ export async function scoreCompetitionById(competitionId: string): Promise<Score
     throw new Error(`Competition status ${comp.status} is not eligible for scoring`);
   }
 
-  const { data: entries, error: entriesErr } = await supabase
+  const { data: entries, error: entriesErr, count } = await supabase
     .from('entries')
-    .select('id,user_id,squad_id,competition_id,status')
+    .select('id,user_id,squad_id,competition_id,status', { count: 'exact' })
     .eq('competition_id', competitionId)
-    .eq('status', 'confirmed')
+    .in('status', ['confirmed', 'pending'])
     .returns<EntryRow[]>();
   if (entriesErr) throw new Error(`Failed to load entries: ${entriesErr.message}`);
+  if (!entries || count !== entries.length) throw new Error('Scoring requires the complete entry list.');
+  if (entries.some(entry => entry.status === 'pending')) {
+    throw new Error('Scoring requires all pending entries to be reconciled.');
+  }
 
   const result: ScoreCompetitionResult = { competitionId, scoredEntries: 0, skippedEntries: 0, excludedEntries: 0, failures: [], exclusions: [] };
 

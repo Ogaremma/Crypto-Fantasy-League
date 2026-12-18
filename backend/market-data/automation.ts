@@ -2,6 +2,7 @@ import 'server-only';
 
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import { captureCompetitionSnapshots } from './snapshots';
+import { syncTierBoardToCoins } from './tier-sync';
 import { scoreCompetitionById } from '@backend/scoring/service';
 
 type Competition = {
@@ -36,30 +37,41 @@ async function recordJobStart(supabase: any, jobName: string, jobKey: string, co
 
 async function finishJob(supabase: any, id: string | null, status: 'succeeded'|'failed'|'skipped', details: Record<string, unknown>, errorMessage?: string) {
   if (!id) return;
-  await supabase.from('market_job_runs' as any).update({
+  const { error } = await supabase.from('market_job_runs' as any).update({
     status,
     details,
     error_message: errorMessage ?? null,
     finished_at: nowIso(),
     updated_at: nowIso(),
   }).eq('id', id);
+  if (error) throw new Error(`Unable to record market job result: ${error.message}`);
 }
 
-async function getCompetitionCoinProviderIds(supabase: any, competitionId: string): Promise<string[]> {
-  // Distinct coins from confirmed/pending entries' squad coins; fallback to active coins.
-  const { data: entries } = await supabase.from('entries').select('squad_id').eq('competition_id', competitionId).in('status', ['confirmed','pending']);
+async function getCompetitionCoinIds(supabase: any, competitionId: string): Promise<string[]> {
+  // A pending on-time entry may reach finality after the opening snapshot.
+  // Capture its locked coins now. The scorer waits for receipt reconciliation.
+  const { data: entries, error, count } = await supabase.from('entries').select('squad_id', { count: 'exact' })
+    .eq('competition_id', competitionId).in('status', ['pending','confirmed']);
+  if (error) throw error;
+  if (!entries || entries.length !== count) throw new Error('Incomplete snapshot entry list');
   const squadIds = [...new Set(((entries ?? []) as any[]).map((e) => e.squad_id).filter(Boolean))];
   let coinIds: string[] = [];
   if (squadIds.length > 0) {
-    const { data: squadCoins } = await supabase.from('squad_coins').select('coin_id').in('squad_id', squadIds);
+    const { data: squadCoins, error: coinError, count: coinCount } = await supabase.from('squad_coins').select('coin_id', { count: 'exact' }).in('squad_id', squadIds);
+    if (coinError) throw coinError;
+    if (!squadCoins || coinCount !== squadCoins.length || coinCount !== squadIds.length * 5) throw new Error('Incomplete five-tier snapshot coverage');
     coinIds = [...new Set(((squadCoins ?? []) as any[]).map((r) => r.coin_id).filter(Boolean))];
   }
-  if (coinIds.length === 0) {
-    const { data: coins } = await supabase.from('coins').select('id').eq('is_active', true);
-    coinIds = ((coins ?? []) as any[]).map((c) => c.id);
-  }
+  return coinIds;
+}
+
+async function getCompetitionCoinProviderIds(supabase: any, competitionId: string): Promise<string[]> {
+  const coinIds = await getCompetitionCoinIds(supabase, competitionId);
   if (coinIds.length === 0) return [];
-  const { data: coins } = await supabase.from('coins').select('coingecko_id,price_provider_id').in('id', coinIds);
+  const { data: coins, error } = await supabase.from('coins').select('coingecko_id,price_provider_id').in('id', coinIds);
+  if (error || !coins || coins.length !== coinIds.length || coins.some((c: any) => !c.price_provider_id && !c.coingecko_id)) {
+    throw new Error('Missing coin provider mapping');
+  }
   return [...new Set(((coins ?? []) as any[]).map((c) => c.price_provider_id || c.coingecko_id).filter(Boolean))] as string[];
 }
 
@@ -75,10 +87,55 @@ async function hasValidSnapshotsForCompetition(supabase: any, competitionId: str
   return requiredCoinIds.every((id) => got.has(id));
 }
 
+export async function refreshDbCoinsFromMarketData(
+  supabase: any,
+  results: JobResult[]
+): Promise<void> {
+  const bucket = Math.floor(Date.now() / (15 * 60_000));
+  const jobName = 'refresh_coin_fp_prices';
+  const jobKey = `${jobName}:${bucket}`;
+  const startRow = await recordJobStart(supabase, jobName, jobKey);
+  if (startRow.error) {
+    results.push({ job: jobName, status: 'failed', error: startRow.error.message });
+    return;
+  }
+  if (startRow.skipped) {
+    results.push({ job: jobName, status: 'skipped', details: { reason: `already_${(startRow as any).status || 'recorded'}` } });
+    return;
+  }
+
+  try {
+    // Sync the live top-100 five-tier board (tiers, game ranks, and tier_rank_v1 salaries 75–125).
+    const sync = await syncTierBoardToCoins({ force: true });
+    if (!sync.ok) {
+      const msg = sync.error || `Tier sync completed with ${sync.failures.length} failure(s)`;
+      await finishJob(supabase, startRow.id, 'failed', sync as unknown as Record<string, unknown>, msg);
+      results.push({ job: jobName, status: 'failed', details: sync as unknown as Record<string, unknown>, error: msg });
+      return;
+    }
+
+    await finishJob(supabase, startRow.id, 'succeeded', {
+      upserted: sync.upserted,
+      untiered: sync.untiered,
+      fetchedAt: sync.fetchedAt,
+    });
+    results.push({
+      job: jobName,
+      status: 'succeeded',
+      details: { upserted: sync.upserted, untiered: sync.untiered, fetchedAt: sync.fetchedAt },
+    });
+  } catch (e: any) {
+    await finishJob(supabase, startRow.id, 'failed', {}, e?.message || String(e));
+    results.push({ job: jobName, status: 'failed', error: e?.message || String(e) });
+  }
+}
+
 export async function runMarketAutomation(): Promise<{ ok: boolean; ranAt: string; results: JobResult[] }> {
   const supabase = getSupabaseServiceClient();
   const results: JobResult[] = [];
   const now = Date.now();
+
+  await refreshDbCoinsFromMarketData(supabase, results);
 
   const { data: competitions, error } = await supabase
     .from('competitions')
@@ -123,48 +180,37 @@ export async function runMarketAutomation(): Promise<{ ok: boolean; ranAt: strin
     if (Number.isFinite(end) && now >= end) {
       await maybeCapture(supabase, comp, 'closing', comp.competition_starts_at, comp.competition_ends_at, results);
 
-      // 4) Score only after valid closing snapshots exist.
-      const jobName = 'score_competition';
-      const jobKey = `${jobName}:${comp.id}`;
-      const startRow = await recordJobStart(supabase, jobName, jobKey, comp.id);
-      if (startRow.error) {
-        results.push({ job: jobName, competitionId: comp.id, status: 'failed', error: startRow.error.message });
-      } else if (startRow.skipped) {
-        results.push({ job: jobName, competitionId: comp.id, status: 'skipped', details: { reason: `already_${(startRow as any).status || 'recorded'}` } });
-      } else {
-        try {
-          const providerIds = await getCompetitionCoinProviderIds(supabase, comp.id);
-          // Map to coin IDs for validation
-          const { data: coins } = await supabase.from('coins').select('id,coingecko_id,price_provider_id').in('coingecko_id', providerIds.length ? providerIds : ['__none__']);
-          const coinIds = ((coins ?? []) as any[]).map((c) => c.id);
-          const closingOk = await hasValidSnapshotsForCompetition(supabase, comp.id, 'closing', coinIds);
-          const openingOk = await hasValidSnapshotsForCompetition(supabase, comp.id, 'opening', coinIds);
-          if (!openingOk || !closingOk) {
-            await finishJob(supabase, startRow.id, 'failed', { openingOk, closingOk, requiredCoins: coinIds.length }, 'Required opening/closing snapshots missing or invalid');
-            results.push({ job: jobName, competitionId: comp.id, status: 'failed', error: 'Required opening/closing snapshots missing or invalid' });
-          } else {
-            const scoreResult = await scoreCompetitionById(comp.id);
-            if (scoreResult.failures.length > 0) {
-              // Surface per-entry scoring failures so the job is retried/inspected instead of silently "succeeding".
-              const message = `Scoring completed with ${scoreResult.failures.length} failed entr${scoreResult.failures.length === 1 ? 'y' : 'ies'}`;
-              await finishJob(supabase, startRow.id, 'failed', scoreResult as any, message);
-              results.push({ job: jobName, competitionId: comp.id, status: 'failed', details: scoreResult as any, error: message });
-            } else {
-              await finishJob(supabase, startRow.id, 'succeeded', scoreResult as any);
-              results.push({ job: jobName, competitionId: comp.id, status: 'succeeded', details: scoreResult as any });
-            }
-          }
-        } catch (e: any) {
-          await finishJob(supabase, startRow.id, 'failed', {}, e?.message || String(e));
-          results.push({ job: jobName, competitionId: comp.id, status: 'failed', error: e?.message || String(e) });
-        }
-      }
+      results.push(await runScheduledScoring(supabase, comp.id));
     }
   }
 
-  return { ok: true, ranAt: nowIso(), results };
+  return { ok: !results.some(r => r.status === 'failed'), ranAt: nowIso(), results };
 }
 
+export async function runScheduledScoring(supabase: ReturnType<typeof getSupabaseServiceClient>, competitionId: string): Promise<JobResult> {
+  const job = 'score_competition';
+  const claim = await recordJobStart(supabase, job, `${job}:${competitionId}`, competitionId);
+  if (claim.error) return { job, competitionId, status: 'failed', error: claim.error.message };
+  if (claim.skipped) return { job, competitionId, status: 'skipped', details: { reason: `already_${claim.status}` } };
+  try {
+    const coinIds = await getCompetitionCoinIds(supabase, competitionId);
+    const [opening, closing] = await Promise.all([
+      hasValidSnapshotsForCompetition(supabase, competitionId, 'opening', coinIds),
+      hasValidSnapshotsForCompetition(supabase, competitionId, 'closing', coinIds),
+    ]);
+    if (!opening || !closing) throw new Error('Required opening/closing snapshots missing or invalid');
+    const score = await scoreCompetitionById(competitionId);
+    const details = { ...score };
+    const error = score.failures.length ? `Scoring failed for ${score.failures.length} entries` : undefined;
+    const status = error ? 'failed' : 'succeeded';
+    await finishJob(supabase, claim.id, status, details, error);
+    return { job, competitionId, status, details, error };
+  } catch (cause) {
+    const error = cause instanceof Error ? cause.message : 'Scheduled scoring failed';
+    await finishJob(supabase, claim.id, 'failed', {}, error);
+    return { job, competitionId, status: 'failed', error };
+  }
+}
 
 async function maybeCapture(supabase: any, comp: Competition, snapshotType: 'opening'|'closing', windowStart: string, windowEnd: string, results: JobResult[]) {
   const jobName = `capture_${snapshotType}_snapshots`;

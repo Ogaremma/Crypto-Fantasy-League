@@ -169,7 +169,14 @@ export function LoginForm({
 
       <p className="text-center text-sm text-[var(--color-text-tertiary)]">
         New to Crypto Fantasy League?{" "}
-        <Link href="/signup" className="font-semibold text-[var(--color-text-primary)] underline-offset-4 hover:underline">
+        <Link
+          href={
+            nextPath === "/dashboard"
+              ? "/signup"
+              : `/signup?next=${encodeURIComponent(nextPath)}`
+          }
+          className="font-semibold text-[var(--color-text-primary)] underline-offset-4 hover:underline"
+        >
           Create an account
         </Link>
       </p>

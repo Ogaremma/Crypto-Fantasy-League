@@ -45,6 +45,95 @@ export async function getAdminCompetitions(): Promise<{
   return { competitions: data ?? [], error: null };
 }
 
+export interface AdminParticipantOption {
+  userId: string;
+  rank: number;
+  totalScore: number;
+  displayName: string;
+  walletAddress: string | null;
+  approved: boolean;
+}
+
+/**
+ * Loads finalized ranked participants (with wallet + approval state) for admin-selected winner approval.
+ * Best-effort: returns an empty map when the pending winner-approval migration is not yet applied.
+ */
+export async function getAdminCompetitionParticipantOptions(
+  competitionIds: string[]
+): Promise<Map<string, AdminParticipantOption[]>> {
+  const result = new Map<string, AdminParticipantOption[]>();
+  if (competitionIds.length === 0) return result;
+  const { client } = getClientOrError();
+  if (!client) return result;
+
+  try {
+    const { data: scoreRows, error: scoreErr } = await (client.from('competition_scores' as any) as any)
+      .select('competition_id, user_id, rank, total_score')
+      .in('competition_id', competitionIds)
+      .order('rank', { ascending: true });
+    if (scoreErr) return result;
+
+    const scores = (scoreRows ?? []) as Array<{
+      competition_id: string;
+      user_id: string;
+      rank: number;
+      total_score: number;
+    }>;
+    const userIds = Array.from(new Set(scores.map((s) => s.user_id)));
+
+    const { data: profileRows } = await client
+      .from('profiles')
+      .select('id, username, display_name')
+      .in('id', userIds);
+    const nameById = new Map<string, string>();
+    for (const p of (profileRows ?? []) as Array<{
+      id: string;
+      username: string | null;
+      display_name: string | null;
+    }>) {
+      nameById.set(p.id, p.display_name || p.username || p.id.slice(0, 8));
+    }
+
+    const { data: walletRows } = await client
+      .from('wallet_accounts')
+      .select('user_id, address, status')
+      .in('user_id', userIds);
+    const walletById = new Map<string, string | null>();
+    for (const w of (walletRows ?? []) as Array<{
+      user_id: string;
+      address: string | null;
+      status: string;
+    }>) {
+      if (w.status === 'ready') walletById.set(w.user_id, w.address);
+    }
+
+    const approvedKeys = new Set<string>();
+    const { data: approvalRows } = await (client.from('competition_winner_approvals' as any) as any)
+      .select('competition_id, user_id')
+      .in('competition_id', competitionIds)
+      .eq('status', 'approved');
+    for (const a of (approvalRows ?? []) as Array<{ competition_id: string; user_id: string }>) {
+      approvedKeys.add(`${a.competition_id}:${a.user_id}`);
+    }
+
+    for (const s of scores) {
+      const list = result.get(s.competition_id) ?? [];
+      list.push({
+        userId: s.user_id,
+        rank: s.rank,
+        totalScore: Number(s.total_score),
+        displayName: nameById.get(s.user_id) ?? s.user_id.slice(0, 8),
+        walletAddress: walletById.get(s.user_id) ?? null,
+        approved: approvedKeys.has(`${s.competition_id}:${s.user_id}`),
+      });
+      result.set(s.competition_id, list);
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
+
 export async function getAdminUsers({
   page = 1,
   pageSize = 20,

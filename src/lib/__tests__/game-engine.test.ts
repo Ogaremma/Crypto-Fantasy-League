@@ -74,7 +74,6 @@ describe('2. Fixed team budget', () => {
   });
 });
 
-
 describe('4, 5, 6, 7. Five-tier teams, captain, legacy substitutes, and locked squad immutability', () => {
   const sampleCoins: Coin[] = Array.from({ length: 25 }, (_, i) => ({
     id: `c${i + 1}`,
@@ -306,13 +305,13 @@ describe('10 & 12. Tie payout calculations & prize-pool accounting', () => {
     expect(res2.totalDistributed + res2.undistributedDust).toBe(200_000_000n);
   });
 
-  it('applies 5% fee ONLY to participant entry pool, never to deposits or admin prize contributions', () => {
+  it('applies 5% fee to combined gross competition funding (participant + verified admin), never to wallet deposits', () => {
     const accounting = calculatePrizePoolAccounting({
       acceptedParticipantCount: 10,
-      entryFeeUsdcBaseUnits: 10_000_000n, // 10 USDC
+      entryFeeUsdcBaseUnits: 10_000_000n, // 10 USDC x 10 = 100 USDC
       adminContributions: [
         {
-          amountUsdcBaseUnits: 500_000_000n, // 500 USDC verified on-chain
+          amountUsdcBaseUnits: 500_000_000n, // 500 USDC verified on-chain -> 600 USDC combined gross
           adminWalletAddress: '0x1111111111111111111111111111111111111111',
           txHash: `0x${'a'.repeat(64)}`,
           chainId: 84532,
@@ -329,14 +328,14 @@ describe('10 & 12. Tie payout calculations & prize-pool accounting', () => {
     });
 
     expect(accounting.participantEntryPool).toBe(100_000_000n);
-    expect(accounting.platformFee).toBe(5_000_000n); // 5% of 100 USDC ONLY
+    expect(accounting.platformFee).toBe(30_000_000n); // 5% of 600 USDC combined gross
     expect(accounting.netParticipantPool).toBe(95_000_000n);
     expect(accounting.verifiedAdminContributionPool).toBe(500_000_000n);
     expect(accounting.unverifiedSimulatedContributionPool).toBe(999_000_000n);
-    // Total real distributable pool = 95 + 500 = 595 USDC (simulated 999 excluded!)
-    expect(accounting.totalDistributablePrizePool).toBe(595_000_000n);
+    // Total real distributable pool = 600 - 30 = 570 USDC (simulated 999 excluded!)
+    expect(accounting.totalDistributablePrizePool).toBe(570_000_000n);
     expect(accounting.depositFeeBps).toBe(0n);
-    expect(accounting.adminContributionFeeBps).toBe(0n);
+    expect(accounting.adminContributionFeeBps).toBe(500n);
   });
 
   it('rejects claiming verified_onchain without a valid transaction hash', () => {

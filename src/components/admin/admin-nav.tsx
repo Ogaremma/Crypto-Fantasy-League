@@ -9,6 +9,7 @@ const LINKS = [
   { href: '/admin/competitions', label: 'Competitions' },
   { href: '/admin/users', label: 'Users' },
   { href: '/admin/wallet-activity', label: 'Wallet activity' },
+  { href: '/admin/tx-intents', label: 'Tx intents' },
   { href: '/admin/financials', label: 'Financial activity' },
   { href: '/admin/audit-logs', label: 'Audit logs' },
   { href: '/admin/settings', label: 'Settings' },

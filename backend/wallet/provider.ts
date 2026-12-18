@@ -1,38 +1,117 @@
 import { isPrivyConfigured } from '@/lib/config';
+import { assertPublicExtendedKeyOnly } from './xpub';
 
-export const WALLET_PROVIDER = 'privy' as const;
+export type WalletProviderId =
+  | 'hd_xpub_ledger'
+  | 'turnkey'
+  | 'privy'
+  | 'cdp_server'
+  | 'metamask_embedded';
+
+export const WALLET_PROVIDER = 'hd_xpub_ledger' as const;
 export const BASE_MAINNET_CHAIN_ID = 8453 as const;
 export const BASE_SEPOLIA_CHAIN_ID = 84532 as const;
 
 export type WalletProviderState = {
-  provider: typeof WALLET_PROVIDER;
+  provider: WalletProviderId;
   configured: boolean;
+  signingEnabled: boolean;
+  chainId: typeof BASE_SEPOLIA_CHAIN_ID;
+  externalWalletConnectRequired: false;
+  swapsSupported: false;
   missing: string[];
   notes: string[];
 };
 
+export function isXpubDepositDerivationConfigured(): boolean {
+  const xpub = process.env.WALLET_HD_XPUB?.trim();
+  if (!xpub) return false;
+  try {
+    assertPublicExtendedKeyOnly(xpub);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Reports whether a real embedded-wallet provider is configured.
- * It never returns secret values.
+ * Reports whether an in-app wallet provisioning adapter is configured.
+ * Strictly Base Sepolia (84532) during development, never requires external browser wallets,
+ * never exposes swaps, and never returns secret values.
  */
 export function getWalletProviderState(): WalletProviderState {
-  const missing: string[] = [];
+  const requested = (process.env.IN_APP_WALLET_PROVIDER?.trim() || 'hd_xpub_ledger') as WalletProviderId;
 
-  if (!process.env.NEXT_PUBLIC_PRIVY_APP_ID) {
-    missing.push('NEXT_PUBLIC_PRIVY_APP_ID');
-  }
-  if (!process.env.PRIVY_APP_SECRET) {
-    missing.push('PRIVY_APP_SECRET');
+  if (requested === 'hd_xpub_ledger') {
+    const configured = isXpubDepositDerivationConfigured();
+    return {
+      provider: 'hd_xpub_ledger',
+      configured,
+      // Automated outbound signing remains fail-closed until isolated KMS/HSM/Turnkey/CDP enclave is approved.
+      signingEnabled: false,
+      chainId: BASE_SEPOLIA_CHAIN_ID,
+      externalWalletConnectRequired: false,
+      swapsSupported: false,
+      missing: configured ? [] : ['WALLET_HD_XPUB'],
+      notes: [
+        'Supabase Auth remains the sole identity provider; no MetaMask, WalletConnect, or external browser wallet connection is required.',
+        'Unique Base Sepolia deposit addresses are derived deterministically from a public BIP-32 xpub (zero private keys in app or database).',
+        'Automated withdrawals and external sends remain fail-closed until an isolated KMS/Turnkey/CDP signing service is explicitly approved.',
+        'Token swaps are intentionally disabled.',
+      ],
+    };
   }
 
+  if (requested === 'privy') {
+    const missing: string[] = [];
+    if (!process.env.NEXT_PUBLIC_PRIVY_APP_ID) missing.push('NEXT_PUBLIC_PRIVY_APP_ID');
+    if (!process.env.PRIVY_APP_SECRET) missing.push('PRIVY_APP_SECRET');
+    return {
+      provider: 'privy',
+      configured: isPrivyConfigured(),
+      signingEnabled: false,
+      chainId: BASE_SEPOLIA_CHAIN_ID,
+      externalWalletConnectRequired: false,
+      swapsSupported: false,
+      missing,
+      notes: [
+        'Privy custom JWT auth requires asymmetric Supabase JWT signing keys and explicit owner approval before activation.',
+        'No wallet address is invented when the provider is not configured.',
+      ],
+    };
+  }
+
+  if (requested === 'turnkey') {
+    const missing = ['TURNKEY_ORGANIZATION_ID','TURNKEY_API_PUBLIC_KEY','TURNKEY_API_PRIVATE_KEY'].filter((k)=>!process.env[k]?.trim());
+    const configured = missing.length === 0;
+    return {
+      provider: 'turnkey',
+      configured,
+      signingEnabled: configured,
+      chainId: BASE_SEPOLIA_CHAIN_ID,
+      externalWalletConnectRequired: false,
+      swapsSupported: false,
+      missing,
+      notes: [
+        'Turnkey sign-only mode on Base Sepolia; no Turnkey Transaction Management/broadcast service.',
+        'Broadcast uses the app-configured Base Sepolia RPC after local verification.',
+        'Enforce hard monthly signature cap before signing.',
+      ],
+    };
+  }
+
+  // CDP Server / MetaMask Embedded adapters remain unconfigured until explicitly approved.
   return {
-    provider: WALLET_PROVIDER,
-    configured: isPrivyConfigured(),
-    missing,
+    provider: requested,
+    configured: false,
+    signingEnabled: false,
+    chainId: BASE_SEPOLIA_CHAIN_ID,
+    externalWalletConnectRequired: false,
+    swapsSupported: false,
+    missing: [`${requested.toUpperCase()}_CREDENTIALS_PENDING_APPROVAL`],
     notes: [
-      'Supabase Auth remains the primary identity provider.',
-      'Privy custom JWT auth requires asymmetric Supabase JWT signing keys and a Privy plan with custom auth access.',
-      'No wallet address is invented when the provider is not configured.',
+      `Provider "${requested}" is not activated. No paid or external custody provider may be activated without explicit approval.`,
+      'Token swaps are intentionally disabled.',
     ],
   };
 }

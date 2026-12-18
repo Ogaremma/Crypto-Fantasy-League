@@ -1,7 +1,6 @@
 import 'server-only';
 
 import { getSupabaseServiceClient } from '@backend/supabase/server';
-import { ensureTimestampAfter } from '@/lib/scoring';
 import { getMarketDataProvider } from './providers/coingecko';
 
 export type SnapshotType = 'opening' | 'closing';
@@ -31,7 +30,7 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
   const maxSkewMs = minutes(input.maxSkewMinutes ?? Number(process.env.SNAPSHOT_MAX_SKEW_MINUTES ?? 30));
   const windowStart = Date.parse(input.windowStart);
   const windowEnd = Date.parse(input.windowEnd);
-  if (!Number.isFinite(windowStart) || !Number.isFinite(windowEnd) || windowEnd < windowStart) {
+  if (!Number.isFinite(maxSkewMs) || maxSkewMs < 0 || !Number.isFinite(windowStart) || !Number.isFinite(windowEnd) || windowEnd <= windowStart) {
     throw new Error('Invalid snapshot window');
   }
 
@@ -85,23 +84,23 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
         throw new Error('Invalid market cap');
       }
       const observedAtMs = Date.parse(asset.observedAt);
-      const observedAt = Number.isFinite(observedAtMs) ? new Date(observedAtMs).toISOString() : new Date().toISOString();
-      const observedMs = Date.parse(observedAt);
+      if (!Number.isFinite(observedAtMs)) throw new Error('Missing market observation time');
+      const observedAt = new Date(observedAtMs).toISOString();
       // Validate snapshot is sufficiently close to intended boundary window.
       const closestBoundary = input.snapshotType === 'opening' ? windowStart : windowEnd;
-      if (Math.abs(observedMs - closestBoundary) > maxSkewMs && (observedMs < windowStart - maxSkewMs || observedMs > windowEnd + maxSkewMs)) {
+      if (Math.abs(observedAtMs - closestBoundary) > maxSkewMs) {
         throw new Error(`Snapshot observation time ${observedAt} outside allowed window`);
       }
 
       const openingMs = input.snapshotType === 'closing' ? openingTimestamps.get(coin.id) : undefined;
-      const storedMs = input.snapshotType === 'closing' ? ensureTimestampAfter(observedMs, openingMs) : observedMs;
-      const storedAt = new Date(storedMs).toISOString();
-      const adjustedForOrdering = storedMs !== observedMs;
+      if (input.snapshotType === 'closing' && (openingMs === undefined || !Number.isFinite(openingMs) || observedAtMs <= openingMs)) {
+        throw new Error('Closing observation requires an earlier opening price');
+      }
 
       const { error: insErr } = await supabase.from('price_snapshots').insert({
         coin_id: coin.id,
         price_usd: asset.currentPriceUsd,
-        timestamp: storedAt,
+        timestamp: observedAt,
         source: 'coingecko',
         provider_ref: asset.providerAssetId,
         competition_id: input.competitionId,
@@ -115,7 +114,7 @@ export async function captureCompetitionSnapshots(input: CaptureCompetitionSnaps
           collectedAt: new Date().toISOString(),
           provider: asset.provider,
           observedAt,
-          timestampAdjustedForOrdering: adjustedForOrdering,
+          timestampAdjustedForOrdering: false,
           windowStart: input.windowStart,
           windowEnd: input.windowEnd,
         },

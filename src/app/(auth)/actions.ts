@@ -20,6 +20,7 @@ import {
 } from '@shared/auth/validation';
 import { mapSupabaseAuthError, type SupabaseAuthErrorLike } from '@shared/auth/errors';
 import { rateLimit } from '@backend/auth/rate-limit';
+import { provisionInAppWalletForUser } from '@backend/wallet/service';
 import type { AuthState } from '@shared/auth/action-state';
 
 async function getOrigin(): Promise<string> {
@@ -56,14 +57,21 @@ function stringField(formData: FormData, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+function withNextParam(path: string, next: string): string {
+  if (next === '/dashboard') return path;
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}next=${encodeURIComponent(next)}`;
+}
+
 type TurnstileCheck =
   | { ok: true; captchaTokenForSupabase?: string }
   | { ok: false };
 
 async function validateTurnstileToken(token: string | null): Promise<TurnstileCheck> {
   const secretKey = getTurnstileSecretKey();
-  // If no server-side secret is configured, pass the token through to Supabase
-  // so Supabase Bot and Abuse Protection can verify it (avoids double-verification).
+  // The token is always forwarded to Supabase as well. When the app has its own
+  // server secret we still verify locally first, but Supabase Bot and Abuse
+  // Protection must also receive the token whenever its captcha check is enabled.
   if (!secretKey) {
     if (isTurnstileConfigured() && !token) {
       return { ok: false };
@@ -83,7 +91,9 @@ async function validateTurnstileToken(token: string | null): Promise<TurnstileCh
     });
 
     const result = (await response.json()) as { success?: boolean };
-    return result.success === true ? { ok: true } : { ok: false };
+    return result.success === true
+      ? { ok: true, captchaTokenForSupabase: token }
+      : { ok: false };
   } catch {
     return { ok: false };
   }
@@ -110,6 +120,7 @@ export async function signUpAction(
     };
   }
 
+  const next = sanitizeNextPath(stringField(formData, 'next') || null);
   const input = {
     email: stringField(formData, 'email'),
     password: stringField(formData, 'password'),
@@ -169,14 +180,26 @@ export async function signUpAction(
   // Never reveal whether an email already exists. Supabase may return an
   // obfuscated user with no identities in that case.
   if (data.user && data.user.identities && data.user.identities.length === 0) {
-    redirect(`/verify-email?email=${encodeURIComponent(normalized.email)}`);
+    redirect(
+      withNextParam(
+        `/verify-email?email=${encodeURIComponent(normalized.email)}`,
+        next
+      )
+    );
+  }
+
+  // Automatically provision the user's unique in-app Base Sepolia wallet on registration (idempotent, never blocks signup).
+  if (data.user?.id) {
+    await provisionInAppWalletForUser(data.user.id).catch(() => null);
   }
 
   if (data.user?.email_confirmed_at) {
-    redirect('/onboarding');
+    redirect(withNextParam('/onboarding', next));
   }
 
-  redirect(`/verify-email?email=${encodeURIComponent(normalized.email)}`);
+  redirect(
+    withNextParam(`/verify-email?email=${encodeURIComponent(normalized.email)}`, next)
+  );
 }
 
 export async function signInAction(
@@ -258,7 +281,7 @@ export async function signInAction(
   }
 
   if (profile && (!profile.onboarding_completed || !profile.username)) {
-    redirect('/onboarding');
+    redirect(withNextParam('/onboarding', next));
   }
 
   redirect(next);
@@ -481,6 +504,7 @@ export async function verifyEmailOtpAction(
     };
   }
 
+  const next = sanitizeNextPath(stringField(formData, 'next') || null);
   const emailRaw = stringField(formData, 'email').trim().toLowerCase();
   const tokenRaw = stringField(formData, 'token').replace(/\s+/g, '');
 
@@ -542,6 +566,8 @@ export async function verifyEmailOtpAction(
     };
   }
 
+  await provisionInAppWalletForUser(user.id).catch(() => null);
+
   const { data: profile } = await supabase
     .from('profiles')
     .select('status, onboarding_completed, username')
@@ -558,10 +584,10 @@ export async function verifyEmailOtpAction(
   }
 
   if (!profile || !profile.onboarding_completed || !profile.username) {
-    redirect('/onboarding');
+    redirect(withNextParam('/onboarding', next));
   }
 
-  redirect('/dashboard');
+  redirect(next);
 }
 
 export async function resendVerificationAction(
@@ -677,6 +703,7 @@ export async function completeOnboardingAction(
     redirect('/login');
   }
 
+  const next = sanitizeNextPath(stringField(formData, 'next') || null);
   const usernameRaw = stringField(formData, 'username').trim();
   const displayNameRaw = stringField(formData, 'displayName').trim();
 
@@ -750,7 +777,9 @@ export async function completeOnboardingAction(
     return { status: 'error', message: 'Unable to save your profile. Please try again.' };
   }
 
-  redirect('/dashboard');
+  await provisionInAppWalletForUser(user.id).catch(() => null);
+
+  redirect(next);
 }
 
 export async function updateProfileAction(

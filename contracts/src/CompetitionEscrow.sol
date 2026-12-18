@@ -11,11 +11,11 @@ import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 /// @notice Audited-design USDC competition escrow for Crypto Fantasy League (Base Sepolia).
 /// @dev Financial invariants:
 ///      1. USDC-only (no ETH deposits/mixing).
-///      2. 5% platform fee (500 bps) applies ONLY to accepted participant entry pools.
-///      3. Admin prize contributions incur 0% platform fee and are tracked separately.
+///      2. 5% platform fee (500 bps) applies to total gross competition funding (participant entries + admin contributions).
+///      3. Remaining 95% of combined gross funding is available for competition prizes (including free-to-play admin-funded competitions).
 ///      4. Admins cannot arbitrarily withdraw participant or escrowed prize funds.
 ///      5. Settlement is one-shot (immutable once settled) and pull-based (claimPrize).
-///      6. Cancelled competitions refund 100% of participant entry fees (including withheld fee).
+///      6. Cancelled competitions refund 100% of participant entries and 100% of admin contributions (0% platform fee retained).
 contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
     using SafeERC20 for IERC20;
 
@@ -46,6 +46,8 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         string name;
         Frequency frequency;
         uint256 entryFee;
+        uint256 minEntryStake;
+        uint256 maxEntryStake;
         uint256 maxParticipants;
         uint256 currentParticipants;
         uint256 registrationOpensAt;
@@ -53,10 +55,10 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         uint256 competitionStartsAt;
         uint256 competitionEndsAt;
         Status status;
-        uint256 participantEntryPool; // gross participant entry fees
-        uint256 platformFeeAccrued;   // 5% of participantEntryPool ONLY
-        uint256 netParticipantPool;   // 95% of participantEntryPool
-        uint256 adminPrizePool;       // 0% fee admin contributions
+        uint256 participantEntryPool; // gross participant entry fees / stakes
+        uint256 platformFeeAccrued;   // 5% of combined gross funding (participantEntryPool + adminPrizePool)
+        uint256 netParticipantPool;   // 95% of participantEntryPool (informational; total net prize pool = gross - platformFeeAccrued)
+        uint256 adminPrizePool;       // gross admin prize contributions (100% refundable on cancel)
         uint256 totalDistributed;
         bytes32 resultHash;           // immutable keccak256 commitment to finalized scoring snapshot
         bool platformFeeClaimed;
@@ -69,6 +71,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
     mapping(uint256 => Competition) private _competitions;
     mapping(uint256 => mapping(address => bool)) public hasEntered;
     mapping(uint256 => mapping(address => uint256)) public entrySquadId;
+    mapping(uint256 => mapping(address => uint256)) public participantStake;
     mapping(uint256 => mapping(address => bool)) public refundClaimed;
     mapping(uint256 => mapping(address => uint256)) public adminContributions;
     mapping(address => uint256) public claimablePrizes;
@@ -113,9 +116,12 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
 
     // Errors
     error ZeroAddress();
+    error InvalidConstructorAddress();
     error ZeroAmount();
     error InvalidSchedule();
     error InvalidMaxParticipants();
+    error InvalidStakeBounds(uint256 minStake, uint256 maxStake);
+    error InvalidStakeAmount(uint256 provided, uint256 minStake, uint256 maxStake);
     error CompetitionNotFound(uint256 competitionId);
     error InvalidStatusTransition(Status from, Status to);
     error RegistrationNotOpen(uint256 competitionId);
@@ -139,6 +145,9 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
     constructor(address _usdc, address _platformFeeRecipient, address _superAdmin) {
         if (_usdc == address(0) || _platformFeeRecipient == address(0) || _superAdmin == address(0)) {
             revert ZeroAddress();
+        }
+        if (_platformFeeRecipient == _usdc || _superAdmin == _usdc || _platformFeeRecipient == _superAdmin) {
+            revert InvalidConstructorAddress();
         }
         usdc = IERC20(_usdc);
         platformFeeRecipient = _platformFeeRecipient;
@@ -173,6 +182,61 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         uint256 competitionStartsAt,
         uint256 competitionEndsAt
     ) external onlyRole(COMPETITION_ADMIN_ROLE) whenNotPaused returns (uint256 competitionId) {
+        return _createCompetition(
+            name,
+            frequency,
+            entryFee,
+            entryFee,
+            entryFee,
+            maxParticipants,
+            registrationOpensAt,
+            registrationClosesAt,
+            competitionStartsAt,
+            competitionEndsAt
+        );
+    }
+
+    /// @notice Create a flexible-stake competition enforcing explicit [minEntryStake, maxEntryStake] USDC bounds.
+    function createFlexibleStakeCompetition(
+        string calldata name,
+        Frequency frequency,
+        uint256 minEntryStake,
+        uint256 maxEntryStake,
+        uint256 maxParticipants,
+        uint256 registrationOpensAt,
+        uint256 registrationClosesAt,
+        uint256 competitionStartsAt,
+        uint256 competitionEndsAt
+    ) external onlyRole(COMPETITION_ADMIN_ROLE) whenNotPaused returns (uint256 competitionId) {
+        if (minEntryStake == 0 || maxEntryStake < minEntryStake) {
+            revert InvalidStakeBounds(minEntryStake, maxEntryStake);
+        }
+        return _createCompetition(
+            name,
+            frequency,
+            minEntryStake,
+            minEntryStake,
+            maxEntryStake,
+            maxParticipants,
+            registrationOpensAt,
+            registrationClosesAt,
+            competitionStartsAt,
+            competitionEndsAt
+        );
+    }
+
+    function _createCompetition(
+        string calldata name,
+        Frequency frequency,
+        uint256 entryFee,
+        uint256 minEntryStake,
+        uint256 maxEntryStake,
+        uint256 maxParticipants,
+        uint256 registrationOpensAt,
+        uint256 registrationClosesAt,
+        uint256 competitionStartsAt,
+        uint256 competitionEndsAt
+    ) internal returns (uint256 competitionId) {
         if (maxParticipants < 2) revert InvalidMaxParticipants();
         if (
             registrationOpensAt >= registrationClosesAt ||
@@ -190,6 +254,8 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
             name: name,
             frequency: frequency,
             entryFee: entryFee,
+            minEntryStake: minEntryStake,
+            maxEntryStake: maxEntryStake,
             maxParticipants: maxParticipants,
             currentParticipants: 0,
             registrationOpensAt: registrationOpensAt,
@@ -238,13 +304,36 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         emit CompetitionStatusUpdated(competitionId, prev, newStatus);
     }
 
-    /// @notice Enter a competition by transferring exact USDC entryFee to escrow.
+    /// @notice Enter a fixed-fee competition by transferring exact USDC entryFee to escrow.
     function enterCompetition(
         uint256 competitionId,
         uint256 squadId
     ) external nonReentrant whenNotPaused {
         Competition storage comp = _competitions[competitionId];
         if (comp.id == 0) revert CompetitionNotFound(competitionId);
+        if (comp.minEntryStake != comp.maxEntryStake) {
+            revert InvalidStakeAmount(comp.entryFee, comp.minEntryStake, comp.maxEntryStake);
+        }
+        _enterCompetition(comp, competitionId, squadId, comp.entryFee);
+    }
+
+    /// @notice Enter a competition with an explicit USDC stake within [minEntryStake, maxEntryStake].
+    function enterCompetitionWithStake(
+        uint256 competitionId,
+        uint256 squadId,
+        uint256 stakeAmount
+    ) external nonReentrant whenNotPaused {
+        Competition storage comp = _competitions[competitionId];
+        if (comp.id == 0) revert CompetitionNotFound(competitionId);
+        _enterCompetition(comp, competitionId, squadId, stakeAmount);
+    }
+
+    function _enterCompetition(
+        Competition storage comp,
+        uint256 competitionId,
+        uint256 squadId,
+        uint256 stakeAmount
+    ) internal {
         if (comp.status != Status.RegistrationOpen) revert RegistrationNotOpen(competitionId);
         if (block.timestamp < comp.registrationOpensAt || block.timestamp > comp.registrationClosesAt) {
             revert RegistrationWindowClosed(competitionId);
@@ -252,25 +341,32 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         if (comp.currentParticipants >= comp.maxParticipants) revert CompetitionFull(competitionId);
         if (squadId == 0) revert InvalidSquadId();
         if (hasEntered[competitionId][msg.sender]) revert AlreadyEntered(competitionId, msg.sender);
+        if (stakeAmount < comp.minEntryStake || stakeAmount > comp.maxEntryStake) {
+            revert InvalidStakeAmount(stakeAmount, comp.minEntryStake, comp.maxEntryStake);
+        }
 
         hasEntered[competitionId][msg.sender] = true;
         entrySquadId[competitionId][msg.sender] = squadId;
+        participantStake[competitionId][msg.sender] = stakeAmount;
         comp.currentParticipants++;
 
-        uint256 fee = 0;
-        if (comp.entryFee > 0) {
-            fee = (comp.entryFee * PLATFORM_FEE_BPS) / BPS_DENOMINATOR;
-            comp.participantEntryPool += comp.entryFee;
-            comp.platformFeeAccrued += fee;
-            comp.netParticipantPool += (comp.entryFee - fee);
+        uint256 feeDelta = 0;
+        if (stakeAmount > 0) {
+            comp.participantEntryPool += stakeAmount;
+            uint256 grossFunding = comp.participantEntryPool + comp.adminPrizePool;
+            uint256 newTotalFee = (grossFunding * PLATFORM_FEE_BPS) / BPS_DENOMINATOR;
+            feeDelta = newTotalFee - comp.platformFeeAccrued;
+            comp.platformFeeAccrued = newTotalFee;
+            comp.netParticipantPool =
+                comp.participantEntryPool - ((comp.participantEntryPool * PLATFORM_FEE_BPS) / BPS_DENOMINATOR);
 
-            usdc.safeTransferFrom(msg.sender, address(this), comp.entryFee);
+            usdc.safeTransferFrom(msg.sender, address(this), stakeAmount);
         }
 
-        emit CompetitionEntered(competitionId, msg.sender, squadId, comp.entryFee, fee);
+        emit CompetitionEntered(competitionId, msg.sender, squadId, stakeAmount, feeDelta);
     }
 
-    /// @notice Admin-funded prize pool contribution (0% platform fee, verified on-chain via safeTransferFrom).
+    /// @notice Admin-funded prize pool contribution (5% platform fee applies to combined gross funding on settlement; 100% refundable on cancel).
     function contributeAdminPrize(
         uint256 competitionId,
         uint256 amount
@@ -284,6 +380,8 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
 
         comp.adminPrizePool += amount;
         adminContributions[competitionId][msg.sender] += amount;
+        uint256 grossFunding = comp.participantEntryPool + comp.adminPrizePool;
+        comp.platformFeeAccrued = (grossFunding * PLATFORM_FEE_BPS) / BPS_DENOMINATOR;
 
         usdc.safeTransferFrom(msg.sender, address(this), amount);
 
@@ -329,7 +427,8 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
             }
         }
 
-        uint256 availablePool = comp.netParticipantPool + comp.adminPrizePool;
+        uint256 grossFunding = comp.participantEntryPool + comp.adminPrizePool;
+        uint256 availablePool = grossFunding - comp.platformFeeAccrued;
         uint256 total = 0;
 
         for (uint256 i = 0; i < winners.length; i++) {
@@ -405,6 +504,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
 
         Status prev = comp.status;
         comp.status = Status.Cancelled;
+        comp.platformFeeAccrued = 0;
 
         emit CompetitionStatusUpdated(competitionId, prev, Status.Cancelled);
         emit CompetitionCancelled(competitionId, msg.sender);
@@ -419,7 +519,7 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         if (refundClaimed[competitionId][msg.sender]) revert RefundAlreadyClaimed(competitionId, msg.sender);
 
         refundClaimed[competitionId][msg.sender] = true;
-        uint256 refundAmount = comp.entryFee;
+        uint256 refundAmount = participantStake[competitionId][msg.sender];
         if (refundAmount > 0) {
             usdc.safeTransfer(msg.sender, refundAmount);
         }
@@ -427,10 +527,11 @@ contract CompetitionEscrow is AccessControl, ReentrancyGuard, Pausable {
         emit EntryRefunded(competitionId, msg.sender, refundAmount);
     }
 
-    /// @notice Allows an admin to reclaim their own prize contribution ONLY if the competition is cancelled.
+    /// @notice Allows an admin contributor to reclaim their own prize contribution ONLY if the competition is cancelled.
+    /// @dev Intentionally not gated by COMPETITION_ADMIN_ROLE so contributors whose role was later revoked cannot have funds trapped.
     function reclaimAdminContributionOnCancel(
         uint256 competitionId
-    ) external onlyRole(COMPETITION_ADMIN_ROLE) nonReentrant {
+    ) external nonReentrant {
         Competition storage comp = _competitions[competitionId];
         if (comp.id == 0) revert CompetitionNotFound(competitionId);
         if (comp.status != Status.Cancelled) revert RefundNotAvailable(competitionId);

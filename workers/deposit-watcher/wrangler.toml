@@ -1,0 +1,28 @@
+name = "crypto-fantasy-deposit-watcher"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+
+[triggers]
+# Free-tier Cloudflare Workers cron trigger (UTC). Runs every 2 minutes.
+# Endpoint is idempotent by (chain_id, tx_hash, log_index) and cursor-backed.
+crons = ["*/2 * * * *"]
+
+[vars]
+# Base URL of the staging (or explicitly approved) Next.js deployment.
+# Do NOT point at production until DEPOSIT_WATCHER_ENABLED=true and Base Sepolia staging sign-off are complete.
+APP_BASE_URL = "https://staging-app.example.com"
+
+# Secrets (set via `wrangler secret put DEPOSIT_WATCHER_SECRET`, NEVER commit):
+# - DEPOSIT_WATCHER_SECRET (must match Next.js server env DEPOSIT_WATCHER_SECRET)
+#
+# NEVER store SUPABASE_SERVICE_ROLE_KEY in this worker.
+
+[env.staging]
+name = "crypto-fantasy-deposit-watcher-staging"
+
+[env.staging.triggers]
+crons = ["*/2 * * * *"]
+
+[env.staging.vars]
+# Configure the isolated Preview origin before dispatching any watcher requests.
+APP_BASE_URL = ""

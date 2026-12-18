@@ -9,14 +9,17 @@ export function RoleChangeControl({
   username,
   currentRole,
   actorRole,
+  actorIsFoundingSuperAdmin = false,
 }: {
   userId: string;
   username: string | null;
   currentRole: AppRole;
   actorRole: AppRole;
+  actorIsFoundingSuperAdmin?: boolean;
 }) {
-  const isSuperAdmin = actorRole === 'super_admin';
-  const allowedRoles: AppRole[] = isSuperAdmin ? APP_ROLES : ['user', 'moderator'];
+  // Matches server-side authorizeRoleChange & DB manage_user_role: only Founding Super Admins can grant admin/super_admin.
+  const canAssignAdminRoles = actorRole === 'super_admin' && actorIsFoundingSuperAdmin;
+  const allowedRoles: AppRole[] = canAssignAdminRoles ? APP_ROLES : ['user', 'moderator'];
   const [selectedRole, setSelectedRole] = useState<AppRole>(currentRole);
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);

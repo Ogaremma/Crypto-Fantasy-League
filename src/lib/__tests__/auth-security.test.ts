@@ -104,9 +104,9 @@ describe('route access', () => {
   it('protects account and admin routes', () => {
     expect(isProtectedPath('/dashboard')).toBe(true);
     expect(isProtectedPath('/dashboard/settings')).toBe(true);
-    expect(isProtectedPath('/build-squad')).toBe(true);
     expect(isProtectedPath('/onboarding')).toBe(true);
     expect(isProtectedPath('/admin/users')).toBe(true);
+    expect(isProtectedPath('/build-squad')).toBe(false);
     expect(isProtectedPath('/competitions')).toBe(false);
   });
 
@@ -226,10 +226,11 @@ describe('email verification enforcement', () => {
 
   it('middleware redirects unverified users from protected routes', () => {
     // Verifies the middleware logic path
-    const protectedPaths = ['/dashboard', '/build-squad', '/onboarding', '/admin'];
+    const protectedPaths = ['/dashboard', '/onboarding', '/admin'];
     protectedPaths.forEach((path) => {
       expect(isProtectedPath(path)).toBe(true);
     });
+    expect(isProtectedPath('/build-squad')).toBe(false);
   });
 
   it('middleware redirects unverified users from auth routes', () => {

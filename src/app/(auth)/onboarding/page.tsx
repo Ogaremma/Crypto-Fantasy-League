@@ -6,13 +6,21 @@ import { OnboardingForm } from '@/components/auth/onboarding-form';
 import { TourPendingMarker } from '@/components/auth/tour-pending-marker';
 import { getCurrentProfile, getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
+import { sanitizeNextPath } from '@shared/auth/validation';
 
 export const metadata: Metadata = {
   title: 'Complete your profile | Crypto Fantasy League',
   description: 'Choose your public username and display name.',
 };
 
-export default async function OnboardingPage() {
+export default async function OnboardingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const sp = await searchParams;
+  const next = sanitizeNextPath(sp.next);
+
   if (!isSupabaseConfigured()) {
     return (
       <AuthShell
@@ -23,10 +31,10 @@ export default async function OnboardingPage() {
           <p className="font-medium">Supabase is not configured.</p>
           <p className="mt-1 leading-relaxed">
             Add the Supabase URL and publishable key to <code>.env.local</code> to enable account
-            creation, or continue exploring the demo.
+            creation, or return to the public homepage to explore.
           </p>
-          <Link href="/dashboard" className="btn-outline mt-4">
-            Continue to demo
+          <Link href="/" className="btn-outline mt-4">
+            Back to homepage
           </Link>
         </div>
       </AuthShell>
@@ -34,10 +42,16 @@ export default async function OnboardingPage() {
   }
 
   const user = await getCurrentUser();
-  if (!user) redirect('/login?next=/onboarding');
+  if (!user) {
+    redirect(
+      next === '/dashboard'
+        ? '/login?next=/onboarding'
+        : `/login?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(next)}`)}`
+    );
+  }
 
   const profile = await getCurrentProfile();
-  if (profile?.onboarding_completed) redirect('/dashboard');
+  if (profile?.onboarding_completed) redirect(next);
 
   const metadata = user.user_metadata as {
     username?: string;
@@ -54,6 +68,7 @@ export default async function OnboardingPage() {
       <OnboardingForm
         initialUsername={profile?.username ?? metadata.username ?? ''}
         initialDisplayName={profile?.display_name ?? metadata.display_name ?? metadata.full_name ?? ''}
+        nextPath={next}
       />
     </AuthShell>
   );

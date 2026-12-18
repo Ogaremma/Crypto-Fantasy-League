@@ -1,4 +1,5 @@
 # Supabase configuration for Crypto Fantasy League
+project_id = "crypto-fantasy-league"
 
 [api]
 port = 54321
@@ -38,10 +39,24 @@ otp_length = 6
 max_frequency = "1m0s"
 require_current_password = true
 
+[auth.email.template.confirmation]
+subject = "Your Crypto Fantasy League verification code"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.recovery]
+subject = "Reset your Crypto Fantasy League password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Confirm your Crypto Fantasy League email change"
+content_path = "./supabase/templates/email_change.html"
+
 [auth.captcha]
 enabled = true
 provider = "turnstile"
-secret = "placeholder-for-cli-validation"
+# Cloudflare's official "always passes" Turnstile TEST secret. Local development only —
+# production must configure the real secret in the hosted Supabase dashboard.
+secret = "1x0000000000000000000000000000000AA"
 
 [auth.email.notification.email_changed]
 enabled = true

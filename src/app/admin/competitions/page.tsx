@@ -1,12 +1,31 @@
-import { getAdminCompetitions } from '@backend/admin/data';
+import Link from 'next/link';
+import { getAdminCompetitions, getAdminCompetitionParticipantOptions } from '@backend/admin/data';
+import { getConfiguredEscrowAddress } from '@backend/escrow/client';
+import { isPaidUsdcEntryEnabled } from '@backend/escrow/competition-entry';
+import { BASE_SEPOLIA_CHAIN_ID } from '@/lib/custodial-usdc';
+import { getMinDepositConfirmations } from '@/lib/config';
 import {
+  approveCompetitionWinnersAction,
   cancelCompetitionAction,
   createCompetitionAction,
+  linkEscrowCompetitionAction,
   setCompetitionPausedAction,
   setCompetitionPublishedAction,
+  setWinnerSelectionModeAction,
   transitionCompetitionStatusAction,
   updateCompetitionAction,
+  verifyAdminPrizeFundingAction,
+  verifyEscrowLifecycleTxAction,
+  verifyEscrowSettlementAction,
 } from '@backend/admin/actions';
+import {
+  createEscrowCompetitionIntentAction,
+  createFundPrizePoolIntentAction,
+  createSettleCompetitionIntentAction,
+  createCancelCompetitionIntentAction,
+  createClaimPlatformFeeIntentAction,
+} from '@backend/admin/tx-intent-actions';
+import { isLocalControlPlaneEnabled } from '@backend/signing/control-plane';
 import {
   AdminEmptyState,
   AdminNotice,
@@ -33,7 +52,8 @@ function isoToLocalInput(iso: string): string {
   return localInputValue(new Date(iso));
 }
 
-const STATUS_OPTIONS = ['upcoming', 'registration_open', 'registration_closed', 'in_progress', 'completed', 'settled', 'cancelled', 'paused'] as const;
+// 'settled' is intentionally excluded from raw status dropdown — requires verified on-chain CompetitionSettled proof.
+const STATUS_OPTIONS = ['upcoming', 'registration_open', 'registration_closed', 'in_progress', 'completed', 'cancelled', 'paused'] as const;
 
 export default async function AdminCompetitionsPage({
   searchParams,
@@ -42,6 +62,18 @@ export default async function AdminCompetitionsPage({
 }) {
   const sp = await searchParams;
   const { competitions, error } = await getAdminCompetitions();
+  const pendingApprovalIds = competitions
+    .filter(
+      (c) =>
+        c.status === 'completed' &&
+        (c as unknown as { winner_selection_mode?: string | null }).winner_selection_mode === 'admin_selected'
+    )
+    .map((c) => c.id);
+  const participantOptions = await getAdminCompetitionParticipantOptions(pendingApprovalIds);
+  const escrowAddress = getConfiguredEscrowAddress();
+  const minConfirmations = getMinDepositConfirmations();
+  const paidEntryEnabled = isPaidUsdcEntryEnabled();
+  const localControlPlaneEnabled = isLocalControlPlaneEnabled();
   const now = new Date();
   const registrationOpens = localInputValue(new Date(now.getTime() + 60 * 60_000));
   const registrationCloses = localInputValue(new Date(now.getTime() + 24 * 60 * 60_000));
@@ -52,8 +84,34 @@ export default async function AdminCompetitionsPage({
     <div className="space-y-8">
       <AdminPageHeader
         title="Competitions"
-        description="Create draft competitions, control publication, pause/cancel, and run validated status transitions. Entry payments, prize funding and settlement remain disabled."
+        description="Create draft competitions, control publication, pause/cancel, run validated status transitions, and verify Base Sepolia CompetitionEscrow transactions. Paid USDC self-serve entry remains disabled."
       />
+
+      <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-3 text-xs text-[var(--color-text-secondary)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[var(--color-text-primary)]">
+              Base Sepolia CompetitionEscrow (Chain ID {BASE_SEPOLIA_CHAIN_ID}):
+            </span>
+            {escrowAddress ? (
+              <a
+                href={`https://sepolia.basescan.org/address/${escrowAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-[var(--color-accent)] hover:underline"
+              >
+                {escrowAddress} ↗
+              </a>
+            ) : (
+              <span className="font-mono text-[var(--color-text-muted)]">Not configured</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill label={`≥${minConfirmations} confs required`} tone="primary" />
+            <StatusPill label={paidEntryEnabled ? 'Paid Entry Enabled' : 'Paid USDC Entry Disabled'} tone={paidEntryEnabled ? 'warning' : 'success'} />
+          </div>
+        </div>
+      </section>
 
       <AdminNotice message={sp.message} tone={sp.tone} />
       {error ? <AdminServiceNotice error={error} /> : null}
@@ -78,6 +136,13 @@ export default async function AdminCompetitionsPage({
               <option value="weekly">Weekly</option>
               <option value="daily">Daily</option>
             </select>
+          </div>
+          <div>
+            <label htmlFor="competition-winner-mode" className="label">Winner selection</label>
+            <select id="competition-winner-mode" name="winnerSelectionMode" className="input" defaultValue="admin_selected">
+              <option value="admin_selected">Admin-selected (explicit approval)</option>
+            </select>
+            <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">Admin-selected requires approving winners after the competition completes.</p>
           </div>
           <div>
             <label htmlFor="competition-entry-fee" className="label">Entry fee (USDC)</label>
@@ -139,7 +204,19 @@ export default async function AdminCompetitionsPage({
                     <tr key={competition.id} className="border-t border-[var(--color-border)] align-top">
                       <td className="px-6 py-4">
                         <div className="font-medium text-[var(--color-text-primary)]">{competition.name}</div>
-                        <div className="mt-1 text-xs text-[var(--color-text-muted)]">{competition.frequency} · {formatUsdcBaseUnits(competition.entry_fee)} USDC · {competition.id.slice(0, 8)}</div>
+                        <div className="mt-1 text-xs text-[var(--color-text-muted)]">
+                          {competition.frequency} · {formatUsdcBaseUnits(String(competition.entry_fee))} USDC · {competition.id.slice(0, 8)}
+                          {(competition as unknown as { escrow_competition_id?: string | number | null }).escrow_competition_id
+                            ? ` · Escrow #${(competition as unknown as { escrow_competition_id?: string | number | null }).escrow_competition_id}`
+                            : ' · Unlinked'}
+                          {BigInt(competition.prize_pool || '0') > 0n
+                            ? ` · Net Pool ${formatUsdcBaseUnits(String(competition.prize_pool))} USDC`
+                            : ''}
+                          {' · '}
+                          {(competition as unknown as { winner_selection_mode?: string | null }).winner_selection_mode === 'admin_selected'
+                            ? 'Admin-selected winners'
+                            : 'Automatic winners'}
+                        </div>
                         {competition.description ? <div className="mt-2 text-xs text-[var(--color-text-secondary)] max-w-md">{competition.description}</div> : null}
                         {canEdit ? (
                           <details className="mt-3">
@@ -150,6 +227,7 @@ export default async function AdminCompetitionsPage({
                               <textarea name="description" defaultValue={competition.description ?? ''} maxLength={500} className="input text-xs" rows={2} />
                               <div className="grid grid-cols-2 gap-2">
                                 <select name="frequency" defaultValue={competition.frequency} className="input text-xs"><option value="weekly">weekly</option><option value="daily">daily</option></select>
+                                <input type="hidden" name="winnerSelectionMode" value="admin_selected" />
                                 <input name="entryFee" defaultValue={(Number(competition.entry_fee) / 1_000_000).toString()} className="input text-xs" />
                                 <input name="maxParticipants" type="number" min={2} defaultValue={competition.max_participants ?? 100} className="input text-xs" />
                                 <div />
@@ -171,7 +249,14 @@ export default async function AdminCompetitionsPage({
                       </td>
                       <td className="px-6 py-4">
                         <div className="font-medium text-[var(--color-text-primary)]">{competition.current_participants}{competition.max_participants ? ` / ${competition.max_participants}` : ''}</div>
-                        <div className="mt-1 text-xs text-[var(--color-text-muted)]">Public page shows participant list/status.</div>
+                        <div className="mt-1.5 flex flex-wrap gap-2 text-xs">
+                          <Link href={`/competitions/${competition.id}`} className="text-[var(--color-accent)] hover:underline">
+                            Participants ↗
+                          </Link>
+                          <Link href={`/leaderboard?competitionId=${competition.id}`} className="text-[var(--color-accent)] hover:underline">
+                            Results ↗
+                          </Link>
+                        </div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex flex-wrap gap-2">
@@ -198,6 +283,14 @@ export default async function AdminCompetitionsPage({
                             </form>
                           ) : null}
 
+                          {competition.status !== 'settled' && competition.status !== 'cancelled' && (competition as { winner_selection_mode?: string }).winner_selection_mode === 'automatic' ? (
+                            <form action={setWinnerSelectionModeAction} className="flex items-center gap-2">
+                              <input type="hidden" name="competitionId" value={competition.id} />
+                              <input type="hidden" name="winnerSelectionMode" value="admin_selected" />
+                              <button type="submit" className="btn-outline btn-sm">Require ranked approval</button>
+                            </form>
+                          ) : null}
+
                           <form action={transitionCompetitionStatusAction} className="flex items-center gap-2">
                             <input type="hidden" name="competitionId" value={competition.id} />
                             <select name="status" defaultValue={competition.status} className="input py-1.5 text-xs" aria-label={`Set status for ${competition.name}`}>
@@ -213,6 +306,122 @@ export default async function AdminCompetitionsPage({
                               <button type="submit" className="btn-destructive btn-sm">Cancel</button>
                             </form>
                           ) : null}
+
+                          {competition.status === 'completed' &&
+                          (competition as unknown as { winner_selection_mode?: string | null }).winner_selection_mode === 'admin_selected' ? (
+                            <details className="rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-bg-secondary)] p-2.5 text-xs" open={(participantOptions.get(competition.id) ?? []).every((p) => !p.approved)}>
+                              <summary className="cursor-pointer font-medium text-[var(--color-text-primary)]">
+                                Approve admin-selected winners
+                              </summary>
+                              <form action={approveCompetitionWinnersAction} className="mt-2.5 space-y-2">
+                                <input type="hidden" name="competitionId" value={competition.id} />
+                                {(participantOptions.get(competition.id) ?? []).length === 0 ? (
+                                  <p className="text-[var(--color-text-muted)]">Finalized ranked participants will appear here after scoring.</p>
+                                ) : (
+                                  <div className="max-h-48 space-y-1 overflow-y-auto rounded border border-[var(--color-border)] p-2">
+                                    {(participantOptions.get(competition.id) ?? []).map((p, i, rows) => (
+                                      <div key={p.userId} className="flex items-center gap-2 text-[11px]">
+                                        <input type="checkbox" name="winnerUserIds" value={p.userId} aria-label={`Approve rank ${p.rank}`} disabled={!p.walletAddress || i >= Math.max(1, Math.floor(rows.length / 2))} defaultChecked={p.approved} />
+                                        <span className="font-medium">#{p.rank} {p.displayName}</span>
+                                        <span className="text-[var(--color-text-muted)]">score {p.totalScore}</span>
+                                        {!p.walletAddress ? <span className="text-[var(--color-danger)]">no wallet</span> : null}
+                                        {i < Math.max(1, Math.floor(rows.length / 2)) && <input name={`payout_${p.userId}`} required inputMode="decimal" aria-label={`Rank ${p.rank} USDC payout`} placeholder="USDC" className="input max-w-28 py-1" />}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                <input name="approvalNote" maxLength={500} placeholder="Optional approval note (audited)" className="input py-1 text-[11px]" />
+                                <p className="text-[10px] text-[var(--color-text-muted)]">Select the top half in rank order. Enter decreasing USDC amounts totaling the entire pool after the 5% fee. Preparing settlement locks the approved batch.</p>
+                                <button type="submit" className="btn-primary btn-sm">Approve winners</button>
+                              </form>
+                            </details>
+                          ) : null}
+
+                          {localControlPlaneEnabled ? (
+                            <details className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2.5 text-xs">
+                              <summary className="cursor-pointer font-medium text-[var(--color-text-primary)]">
+                                On-chain control plane (local Anvil only)
+                              </summary>
+                              <div className="mt-2.5 space-y-2.5">
+                                <p className="text-[11px] leading-relaxed text-[var(--color-text-muted)]">Creates tx-intent records only (no app-side broadcast/signing). Worker executes only on local Anvil when explicitly run.</p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <form action={createEscrowCompetitionIntentAction}><input type="hidden" name="competitionId" value={competition.id} /><button type="submit" className="btn-outline btn-sm">Escrow-create intent</button></form>
+                                  <form action={createSettleCompetitionIntentAction}><input type="hidden" name="competitionId" value={competition.id} /><button type="submit" className="btn-outline btn-sm">Settlement intent</button></form>
+                                  <form action={createClaimPlatformFeeIntentAction}><input type="hidden" name="competitionId" value={competition.id} /><button type="submit" className="btn-outline btn-sm">Fee-claim intent</button></form>
+                                </div>
+                                <form action={createFundPrizePoolIntentAction} className="flex gap-1.5 items-center">
+                                  <input type="hidden" name="competitionId" value={competition.id} />
+                                  <input name="amountBaseUnits" placeholder="USDC base units" className="input py-1 text-[11px] font-mono" inputMode="numeric" />
+                                  <button type="submit" className="btn-outline btn-sm shrink-0">Fund intent</button>
+                                </form>
+                                <form action={createCancelCompetitionIntentAction} className="flex gap-1.5 items-center border-t border-[var(--color-border)] pt-2">
+                                  <input type="hidden" name="competitionId" value={competition.id} />
+                                  <input name="confirmation" placeholder="Type CANCEL" className="input py-1 text-[11px] max-w-[140px]" />
+                                  <button type="submit" className="btn-danger btn-sm shrink-0">Cancel intent</button>
+                                </form>
+                                <Link href="/admin/tx-intents" className="text-[11px] text-[var(--color-accent)] hover:underline">Open tx intent dashboard ↗</Link>
+                              </div>
+                            </details>
+                          ) : null}
+
+                          <details className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2.5 text-xs">
+                            <summary className="cursor-pointer font-medium text-[var(--color-text-primary)]">
+                              Base Sepolia Escrow Verification
+                            </summary>
+                            <div className="mt-2.5 space-y-2.5">
+                              <form action={linkEscrowCompetitionAction} className="space-y-1">
+                                <input type="hidden" name="competitionId" value={competition.id} />
+                                <label className="block text-[10px] font-medium text-[var(--color-text-tertiary)]">
+                                  Link CompetitionCreated Tx (&ge;12 confs)
+                                </label>
+                                <div className="flex gap-1.5">
+                                  <input name="txHash" placeholder="0x... tx hash" className="input py-1 text-[11px] font-mono" required />
+                                  <button type="submit" className="btn-outline btn-sm shrink-0">Link</button>
+                                </div>
+                              </form>
+
+                              <form action={verifyAdminPrizeFundingAction} className="space-y-1">
+                                <input type="hidden" name="competitionId" value={competition.id} />
+                                <label className="block text-[10px] font-medium text-[var(--color-text-tertiary)]">
+                                  Verify Admin Prize Funding Tx (5% combined gross)
+                                </label>
+                                <div className="flex gap-1.5">
+                                  <input name="txHash" placeholder="0x... AdminPrizeContributed tx" className="input py-1 text-[11px] font-mono" required />
+                                  <button type="submit" className="btn-outline btn-sm shrink-0">Verify Fund</button>
+                                </div>
+                              </form>
+
+                              {competition.status === 'completed' ? (
+                                <form action={verifyEscrowSettlementAction} className="space-y-1">
+                                  <input type="hidden" name="competitionId" value={competition.id} />
+                                  <label className="block text-[10px] font-medium text-[var(--color-text-tertiary)]">
+                                    Verify CompetitionSettled Tx (checks resultHash)
+                                  </label>
+                                  <div className="flex gap-1.5">
+                                    <input name="txHash" placeholder="0x... settleCompetition tx" className="input py-1 text-[11px] font-mono" required />
+                                    <button type="submit" className="btn-primary btn-sm shrink-0">Verify Settle</button>
+                                  </div>
+                                </form>
+                              ) : null}
+
+                              <form action={verifyEscrowLifecycleTxAction} className="space-y-1">
+                                <input type="hidden" name="competitionId" value={competition.id} />
+                                <label className="block text-[10px] font-medium text-[var(--color-text-tertiary)]">
+                                  Verify Cancel / Claim / Fee Tx
+                                </label>
+                                <div className="flex gap-1.5">
+                                  <select name="expectedType" className="input w-24 py-1 text-[11px]">
+                                    <option value="cancel">Cancel</option>
+                                    <option value="fee_claim">Fee Claim</option>
+                                    <option value="prize_claim">Prize Claim</option>
+                                    <option value="refund">Refund</option>
+                                  </select>
+                                  <input name="txHash" placeholder="0x... tx" className="input py-1 text-[11px] font-mono" required />
+                                  <button type="submit" className="btn-outline btn-sm shrink-0">Verify</button>
+                                </div>
+                              </form>
+                            </div>
+                          </details>
                         </div>
                       </td>
                     </tr>
@@ -230,7 +439,7 @@ export default async function AdminCompetitionsPage({
           <li>Publishing controls public visibility only.</li>
           <li>Pause/unpublish/cancel do not confirm any USDC payment.</li>
           <li>Status transitions are validated server-side and by DB trigger.</li>
-          <li>Payments, prize funding and settlement remain disabled.</li>
+          <li>Paid USDC self-serve entry remains disabled until all integration checks and operator authorization pass.</li>
         </ul>
       </section>
     </div>

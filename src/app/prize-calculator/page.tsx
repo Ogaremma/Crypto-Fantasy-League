@@ -17,7 +17,7 @@ export default function PrizeCalculatorPage() {
         <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
           <div className="mb-6 sm:mb-8">
             <h1 className="page-title">Prize Calculator</h1>
-            <p className="page-subtitle">Calculate prize distributions for demo competitions. Adjust parameters to see how payouts change.</p>
+            <p className="page-subtitle">Estimate the prize pool from player entries and admin funding.</p>
             <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--color-warning-bg)] px-3 py-1 text-xs font-medium text-[var(--color-warning)]">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" aria-hidden="true"></span>
               DEMO MODE — Calculations are illustrative only

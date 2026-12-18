@@ -1,4 +1,13 @@
-import { env, isPrivyConfigured, isSupabaseConfigured, CHAIN_CONFIG, USDC_CONFIG } from '@/lib/config';
+import {
+  env,
+  getEscrowContractAddress,
+  getEscrowDeploymentBlock,
+  isPrivyConfigured,
+  isSupabaseConfigured,
+  CHAIN_CONFIG,
+  USDC_CONFIG,
+} from '@/lib/config';
+import { isPaidUsdcEntryEnabled } from '@backend/escrow/competition-entry';
 import { AdminPageHeader, StatusPill } from '@/components/admin/admin-ui';
 
 function ConfigRow({
@@ -23,6 +32,9 @@ export default function AdminSettingsPage() {
   const serviceReady = Boolean(env.SUPABASE_SERVICE_ROLE_KEY);
   const privyReady = isPrivyConfigured();
   const mainnetEnabled = env.NEXT_PUBLIC_ENABLE_MAINNET;
+  const escrowAddress = getEscrowContractAddress();
+  const escrowDeploymentBlock = getEscrowDeploymentBlock();
+  const paidEntryEnabled = isPaidUsdcEntryEnabled();
 
   return (
     <div className="space-y-8">
@@ -68,6 +80,16 @@ export default function AdminSettingsPage() {
               tone="neutral"
             />
             <ConfigRow label="Decimals" value={String(USDC_CONFIG.decimals)} tone="neutral" />
+            <ConfigRow
+              label="CompetitionEscrow"
+              value={escrowAddress ? `${escrowAddress.slice(0, 6)}...${escrowAddress.slice(-4)}` : 'Not configured'}
+              tone={escrowAddress ? 'success' : 'warning'}
+            />
+            <ConfigRow
+              label="Escrow deploy block"
+              value={escrowDeploymentBlock !== undefined ? escrowDeploymentBlock.toString() : 'Not set'}
+              tone="neutral"
+            />
           </div>
         </div>
 
@@ -91,8 +113,16 @@ export default function AdminSettingsPage() {
           <div className="mt-3">
             <ConfigRow label="Demo data" value={env.NEXT_PUBLIC_DEMO_MODE ? 'Labeled demo' : 'Off'} tone="neutral" />
             <ConfigRow label="Testnet operations" value={env.NEXT_PUBLIC_ENABLE_TESTNET ? 'Allowed' : 'Disabled'} tone="neutral" />
-            <ConfigRow label="Competition payments" value="Disabled" tone="success" />
-            <ConfigRow label="Prize settlement" value="Disabled" tone="success" />
+            <ConfigRow
+              label="Paid USDC entry"
+              value={paidEntryEnabled ? 'Enabled' : 'Disabled'}
+              tone={paidEntryEnabled ? 'warning' : 'success'}
+            />
+            <ConfigRow
+              label="On-chain escrow verification"
+              value={escrowAddress ? 'Active (≥12 confs)' : 'Awaiting address'}
+              tone={escrowAddress ? 'success' : 'neutral'}
+            />
           </div>
         </div>
       </section>

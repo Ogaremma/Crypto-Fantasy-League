@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { redirect } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/config';
 import { getSupabaseServerClient } from '@backend/supabase/server';
@@ -7,7 +8,18 @@ import { isAdminRole, type AppRole } from '@shared/auth/roles';
 export type Profile = Database['public']['Tables']['profiles']['Row'];
 export type WalletAccount = Database['public']['Tables']['wallet_accounts']['Row'];
 
-export async function getCurrentUser() {
+// Next.js RSC provides React.cache under the `react-server` condition; fall back cleanly in Jest/Node unit tests.
+const requestCache =
+  typeof (React as unknown as { cache?: unknown }).cache === 'function'
+    ? ((React as unknown as { cache: <T extends (...args: never[]) => unknown>(fn: T) => T }).cache)
+    : (<T extends (...args: never[]) => unknown>(fn: T): T => fn);
+
+/**
+ * Request-scoped cached auth user lookup (`React.cache` in Next.js RSC).
+ * Eliminates repeated `supabase.auth.getUser()` network round-trips when multiple
+ * Server Components and backend data loaders run in parallel during a single SSR render.
+ */
+export const getCurrentUser = requestCache(async () => {
   if (!isSupabaseConfigured()) return null;
 
   try {
@@ -19,9 +31,12 @@ export async function getCurrentUser() {
   } catch {
     return null;
   }
-}
+});
 
-export async function getCurrentProfile(): Promise<Profile | null> {
+/**
+ * Request-scoped cached profile lookup (`React.cache` in Next.js RSC).
+ */
+export const getCurrentProfile = requestCache(async (): Promise<Profile | null> => {
   const user = await getCurrentUser();
   if (!user) return null;
 
@@ -38,7 +53,7 @@ export async function getCurrentProfile(): Promise<Profile | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireUser() {
   const user = await getCurrentUser();
@@ -85,6 +100,18 @@ export async function requireAdminProfile(): Promise<{ user: NonNullable<Awaited
     redirect('/dashboard?error=forbidden');
   }
 
+  return result;
+}
+
+export async function requireFinancialAdminProfile() {
+  const result = await requireAdminProfile();
+  const supabase = await getSupabaseServerClient();
+  const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (error || !data) redirect('/login?error=mfa_unavailable');
+  if (data.currentLevel !== 'aal2' || data.nextLevel !== 'aal2') {
+    if (data.nextLevel === 'aal2') redirect('/mfa-challenge?next=%2Fadmin%2Fcompetitions');
+    redirect('/settings?tone=error&message=Enable%20two-factor%20authentication%20before%20financial%20actions.');
+  }
   return result;
 }
 

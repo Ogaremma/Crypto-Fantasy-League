@@ -4,12 +4,14 @@ import {
   validateSigningPolicy,
 } from '@backend/custodial-usdc/signer';
 import {
-  buildEscrowSettlementPlan,
+  simulateTieAwarePayouts,
   computeCompetitionResultHash,
   reconcileSettlementAgainstOnChain,
 } from '@backend/escrow/settlement';
 import { MarketDataCache } from '@backend/market-data/cache';
 import { BASE_SEPOLIA_CHAIN_ID, BASE_SEPOLIA_USDC_ADDRESS } from '../custodial-usdc';
+import { assertBaseSepoliaEscrowConfig, COMPETITION_ESCROW_ABI_VERSION } from '../escrow-abi';
+import { classifyEscrowTxReceipt } from '@backend/escrow/client';
 import { isProtectedPath } from '@shared/auth/route-access';
 
 describe('Complete MVP: Signing Worker, Escrow Settlement Bridge, Market Cache & Route Auth', () => {
@@ -79,11 +81,12 @@ describe('Complete MVP: Signing Worker, Escrow Settlement Bridge, Market Cache &
     expect(r1.txHash).toBe(r2.txHash);
   });
 
-  it('4. Escrow settlement plan computes deterministic resultHash, 5% entry fee, 0% admin fee, cutoff ties & reconciliation', () => {
-    const plan = buildEscrowSettlementPlan({
+  it('4. Escrow settlement plan computes deterministic resultHash, 5% combined gross fee, cutoff ties & reconciliation', () => {
+    const plan = simulateTieAwarePayouts({
+      positionWeights: [2, 1],
       competitionId: 'comp-weekly-1',
       scoringVersion: 'pct_change_v1',
-      entryFeeUsdcBaseUnits: 10_000_000n, // 4 x 10 = 40 USDC -> 2 USDC fee, 38 USDC net
+      entryFeeUsdcBaseUnits: 10_000_000n, // 4 x 10 = 40 USDC participant entries
       participants: [
         { userId: 'u1', score: 25.5, walletAddress: '0x1000000000000000000000000000000000000001' },
         { userId: 'u2', score: 15.0, walletAddress: '0x1000000000000000000000000000000000000002' },
@@ -92,7 +95,7 @@ describe('Complete MVP: Signing Worker, Escrow Settlement Bridge, Market Cache &
       ],
       adminContributions: [
         {
-          amountUsdcBaseUnits: 62_000_000n, // 62 USDC verified on-chain (0% fee) -> total pool = 100 USDC
+          amountUsdcBaseUnits: 60_000_000n, // 60 USDC verified on-chain -> 100 USDC gross -> 5 USDC fee, 95 USDC pool
           adminWalletAddress: '0x2000000000000000000000000000000000000002',
           txHash: `0x${'b'.repeat(64)}`,
           chainId: BASE_SEPOLIA_CHAIN_ID,
@@ -101,10 +104,10 @@ describe('Complete MVP: Signing Worker, Escrow Settlement Bridge, Market Cache &
       ],
     });
 
-    expect(plan.platformFeeBaseUnits).toBe(2_000_000n);
+    expect(plan.platformFeeBaseUnits).toBe(5_000_000n);
     expect(plan.netParticipantPoolBaseUnits).toBe(38_000_000n);
-    expect(plan.verifiedAdminPoolBaseUnits).toBe(62_000_000n);
-    expect(plan.totalDistributableBaseUnits).toBe(100_000_000n);
+    expect(plan.verifiedAdminPoolBaseUnits).toBe(60_000_000n);
+    expect(plan.totalDistributableBaseUnits).toBe(95_000_000n);
     expect(plan.baseWinnerCap).toBe(2);
     expect(plan.cutoffTieCount).toBe(1);
     expect(plan.winners).toHaveLength(3);
@@ -182,5 +185,38 @@ describe('Complete MVP: Signing Worker, Escrow Settlement Bridge, Market Cache &
     expect(isProtectedPath('/dashboard')).toBe(true);
     expect(isProtectedPath('/entries')).toBe(true);
     expect(isProtectedPath('/admin/financials')).toBe(true);
+  });
+
+  it('7. Escrow config & receipt classification strictly enforce Base Sepolia and never confirm reverted/unconfirmed txs', () => {
+    expect(COMPETITION_ESCROW_ABI_VERSION).toBe('CompetitionEscrow_v1');
+    expect(() =>
+      assertBaseSepoliaEscrowConfig({
+        chainId: 84532,
+        usdcAddress: BASE_SEPOLIA_USDC_ADDRESS,
+        usdcDecimals: 6,
+      })
+    ).not.toThrow();
+
+    // Base Mainnet (8453) or wrong decimals must throw
+    expect(() =>
+      assertBaseSepoliaEscrowConfig({
+        chainId: 8453,
+        usdcAddress: BASE_SEPOLIA_USDC_ADDRESS,
+        usdcDecimals: 6,
+      })
+    ).toThrow(/Base Sepolia/);
+
+    expect(() =>
+      assertBaseSepoliaEscrowConfig({
+        chainId: 84532,
+        usdcAddress: BASE_SEPOLIA_USDC_ADDRESS,
+        usdcDecimals: 18,
+      })
+    ).toThrow(/decimals/);
+
+    expect(classifyEscrowTxReceipt({ receiptFound: false, confirmations: 0 })).toBe('not_found');
+    expect(classifyEscrowTxReceipt({ receiptFound: true, receiptStatus: 'reverted', confirmations: 20 })).toBe('reverted');
+    expect(classifyEscrowTxReceipt({ receiptFound: true, receiptStatus: 'success', confirmations: 5 })).toBe('pending');
+    expect(classifyEscrowTxReceipt({ receiptFound: true, receiptStatus: 'success', confirmations: 12 })).toBe('confirmed');
   });
 });

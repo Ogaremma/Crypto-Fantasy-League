@@ -1,6 +1,8 @@
 import 'server-only';
 
 import { getSupabaseServerClient, getSupabaseServiceClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
+import { provisionInAppWalletForUser } from '@backend/wallet/service';
 import { isSupabaseConfigured } from '@/lib/config';
 import {
   BASE_SEPOLIA_CHAIN_ID,
@@ -19,16 +21,43 @@ export interface CustodialUsdcWithdrawalRow {
   createdAt: string;
 }
 
+export interface CustodialUsdcTransactionRow {
+  id: string;
+  entryType: string;
+  direction: 'debit' | 'credit';
+  amountBaseUnits: bigint;
+  balanceAfterBaseUnits: bigint;
+  competitionId: string | null;
+  txHash: string | null;
+  createdAt: string;
+}
+
+export interface CustodialUsdcPrizeClaimRow {
+  id: string;
+  competitionId: string;
+  competitionName: string | null;
+  amountBaseUnits: bigint;
+  status: string;
+  creditStatus: string;
+  claimTxHash: string | null;
+  claimedAt: string | null;
+  creditedAt: string | null;
+  creditError: string | null;
+}
+
 export interface CustodialUsdcWalletSnapshot {
   configured: boolean;
   schemaAvailable: boolean;
   signingEnabled: false;
+  swapsSupported: false;
   chainId: typeof BASE_SEPOLIA_CHAIN_ID;
   availableBaseUnits: bigint;
   reservedBaseUnits: bigint;
   withdrawalPendingBaseUnits: bigint;
   depositAddress: string | null;
   withdrawals: CustodialUsdcWithdrawalRow[];
+  transactions: CustodialUsdcTransactionRow[];
+  prizeClaims: CustodialUsdcPrizeClaimRow[];
   error: string | null;
 }
 
@@ -37,30 +66,40 @@ export async function loadCustodialUsdcWalletForCurrentUser(): Promise<Custodial
     configured: isSupabaseConfigured(),
     schemaAvailable: false,
     signingEnabled: false,
+    swapsSupported: false,
     chainId: BASE_SEPOLIA_CHAIN_ID,
     availableBaseUnits: 0n,
     reservedBaseUnits: 0n,
     withdrawalPendingBaseUnits: 0n,
     depositAddress: null,
     withdrawals: [],
+    transactions: [],
+    prizeClaims: [],
     error: null,
   };
 
   if (!isSupabaseConfigured()) return empty;
 
   try {
-    const supabase = await getSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getCurrentUser();
     if (!user) return empty;
+    const supabase = await getSupabaseServerClient();
 
-    const { data, error } = await (supabase.rpc as any)('get_my_usdc_wallet');
+    // Run wallet provisioning check and custodial ledger RPC in parallel.
+    const [provisioned, rpcRes] = await Promise.all([
+      provisionInAppWalletForUser(user.id).catch(() => null),
+      (supabase.rpc as any)('get_my_usdc_wallet'),
+    ]);
+    const { data, error } = rpcRes;
     if (error) {
       // Gracefully report when migration 20261209000002 is not yet applied on production.
       const msg = error.message || '';
       if (msg.includes('Could not find the function') || msg.includes('does not exist')) {
-        return { ...empty, schemaAvailable: false };
+        return {
+          ...empty,
+          schemaAvailable: false,
+          depositAddress: provisioned?.address ?? null,
+        };
       }
       return { ...empty, error: `Unable to load custodial USDC wallet: ${msg}` };
     }
@@ -77,16 +116,73 @@ export async function loadCustodialUsdcWalletForCurrentUser(): Promise<Custodial
         }))
       : [];
 
+    const transactions: CustodialUsdcTransactionRow[] = Array.isArray(data?.transactions)
+      ? data.transactions.map((t: any) => ({
+          id: String(t.id),
+          entryType: String(t.entryType),
+          direction: t.direction === 'debit' ? 'debit' : 'credit',
+          amountBaseUnits: safeParseBigInt(t.amountBaseUnits),
+          balanceAfterBaseUnits: safeParseBigInt(t.balanceAfterBaseUnits),
+          competitionId: t.competitionId ?? null,
+          txHash: t.txHash ?? null,
+          createdAt: String(t.createdAt),
+        }))
+      : [];
+
+    const prizeClaims: CustodialUsdcPrizeClaimRow[] = [];
+    try {
+      const withCredit = await supabase
+        .from('competition_prize_claims')
+        .select(
+          'id,competition_id,amount_base_units,status,credit_status,claim_tx_hash,claimed_at,credited_at,credit_error,created_at,competitions(name)'
+        )
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(25);
+      const creditFallback =
+        withCredit.error && /credit_status|credited_at|credit_error/i.test(withCredit.error.message)
+          ? await supabase
+              .from('competition_prize_claims')
+              .select(
+                'id,competition_id,amount_base_units,status,claim_tx_hash,claimed_at,created_at,competitions(name)'
+              )
+              .eq('user_id', user.id)
+              .order('created_at', { ascending: false })
+              .limit(25)
+          : null;
+      const claimRows = (creditFallback?.data ?? withCredit.data ?? []) as any[];
+      for (const c of claimRows) {
+        const comp = Array.isArray(c.competitions) ? c.competitions[0] : c.competitions;
+        prizeClaims.push({
+          id: String(c.id),
+          competitionId: String(c.competition_id),
+          competitionName: comp?.name ?? null,
+          amountBaseUnits: safeParseBigInt(c.amount_base_units),
+          status: String(c.status),
+          creditStatus: String(c.credit_status ?? 'not_credited'),
+          claimTxHash: c.claim_tx_hash ?? null,
+          claimedAt: c.claimed_at ?? null,
+          creditedAt: c.credited_at ?? null,
+          creditError: c.credit_error ?? null,
+        });
+      }
+    } catch {
+      // Prize-claim history is additive; wallet still renders if the pending migration is absent.
+    }
+
     return {
       configured: true,
       schemaAvailable: true,
       signingEnabled: false,
+      swapsSupported: false,
       chainId: BASE_SEPOLIA_CHAIN_ID,
       availableBaseUnits: safeParseBigInt(data?.availableBaseUnits),
       reservedBaseUnits: safeParseBigInt(data?.reservedBaseUnits),
       withdrawalPendingBaseUnits: safeParseBigInt(data?.withdrawalPendingBaseUnits),
-      depositAddress: data?.depositAddress ?? null,
+      depositAddress: data?.depositAddress ?? provisioned?.address ?? null,
       withdrawals,
+      transactions,
+      prizeClaims,
       error: null,
     };
   } catch (err) {
@@ -141,7 +237,7 @@ export async function verifyAndCreditBaseSepoliaDeposit(input: {
         p_from_address: transfer.fromAddress,
         p_to_address: transfer.toAddress,
         p_recipient_user_id: input.recipientUserId,
-        p_amount_base_units: Number(transfer.amountBaseUnits),
+        p_amount_base_units: transfer.amountBaseUnits.toString(),
         p_confirmations: transfer.confirmations,
       });
 

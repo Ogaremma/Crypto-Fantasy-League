@@ -2,9 +2,22 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireAdminProfile } from '@backend/auth/guards';
+import { requireAdminProfile, requireFinancialAdminProfile } from '@backend/auth/guards';
+import { formatUSDC } from '@/lib/formatters';
 import { APP_ROLES, isAdminRole, type AppRole } from '@shared/auth/roles';
-import { authorizeRoleChange, authorizeUserStatusChange } from '@/lib/admin-auth';
+import {
+  authorizeFinancialAdmin,
+  authorizeRoleChange,
+  authorizeUserStatusChange,
+} from '@/lib/admin-auth';
+import {
+  verifyAndConfirmEscrowSettlement,
+  verifyAndLinkEscrowCompetition,
+  verifyAndRecordAdminPrizeFunding,
+  verifyAndRecordEscrowLifecycleTx,
+  verifyAndRecordParticipantEscrowEntry,
+} from '@backend/escrow/service';
+import { approveAdminSelectedWinners } from '@backend/escrow/winner-selection';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import type { Database, Json } from '@/types/database';
 
@@ -94,7 +107,7 @@ async function writeAudit(
       action,
       target_type: targetType,
       target_id: targetId,
-      details,
+      details: details ?? {},
     });
     return !error;
   } catch {
@@ -107,6 +120,14 @@ function refreshAdminPaths(extra?: string) {
   revalidatePath('/admin/users');
   revalidatePath('/admin/audit-logs');
   if (extra) revalidatePath(extra);
+}
+
+function isMissingWinnerSelectionColumnError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === '42703' || error.code === 'PGRST204') {
+    return /winner_selection_mode/i.test(String(error.message ?? '')) || error.code === 'PGRST204';
+  }
+  return /winner_selection_mode/i.test(String(error.message ?? ''));
 }
 
 export async function createCompetitionAction(formData: FormData): Promise<void> {
@@ -122,9 +143,14 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
   const registrationClosesAt = parseRequiredDate(stringField(formData, 'registrationClosesAt'));
   const competitionStartsAt = parseRequiredDate(stringField(formData, 'competitionStartsAt'));
   const competitionEndsAt = parseRequiredDate(stringField(formData, 'competitionEndsAt'));
+  const winnerSelectionMode = stringField(formData, 'winnerSelectionMode') || 'admin_selected';
 
   if (name.length < 3 || name.length > 80) {
     redirect(competitionsPath('Competition name must be between 3 and 80 characters.', 'error'));
+  }
+
+  if (winnerSelectionMode !== 'admin_selected') {
+    redirect(competitionsPath('Select a valid winner selection mode.', 'error'));
   }
 
   if (frequency !== 'daily' && frequency !== 'weekly') {
@@ -162,25 +188,34 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
     redirect(competitionsPath('The competition must end after it starts.', 'error'));
   }
 
+  const basePayload = {
+    name,
+    description,
+    frequency: frequency as 'daily' | 'weekly',
+    status: 'upcoming' as const,
+    entry_fee: entryFee as unknown as number,
+    max_participants: maxParticipants,
+    registration_opens_at: registrationOpensAt.toISOString(),
+    registration_closes_at: registrationClosesAt.toISOString(),
+    competition_starts_at: competitionStartsAt.toISOString(),
+    competition_ends_at: competitionEndsAt.toISOString(),
+    is_published: false,
+    published_at: null,
+    paused_from_status: null,
+  };
+
   const { data, error } = await service
     .from('competitions')
     .insert({
-      name,
-      description,
-      frequency,
-      status: 'upcoming',
-      entry_fee: entryFee,
-      max_participants: maxParticipants,
-      registration_opens_at: registrationOpensAt.toISOString(),
-      registration_closes_at: registrationClosesAt.toISOString(),
-      competition_starts_at: competitionStartsAt.toISOString(),
-      competition_ends_at: competitionEndsAt.toISOString(),
-      is_published: false,
-      published_at: null,
-      paused_from_status: null,
+      ...basePayload,
+      winner_selection_mode: winnerSelectionMode,
     })
     .select('id')
     .single();
+
+  if (error && isMissingWinnerSelectionColumnError(error)) {
+    redirect(competitionsPath('Winner approval migrations are required.', 'error'));
+  }
 
   if (error || !data) {
     redirect(competitionsPath('Unable to create the competition. Check the dates and try again.', 'error'));
@@ -191,6 +226,7 @@ export async function createCompetitionAction(formData: FormData): Promise<void>
     frequency,
     entry_fee: entryFee,
     max_participants: maxParticipants,
+    winner_selection_mode: winnerSelectionMode,
     published: false,
   });
 
@@ -346,8 +382,12 @@ export async function updateCompetitionAction(formData: FormData): Promise<void>
   const registrationClosesAt = parseRequiredDate(stringField(formData, 'registrationClosesAt'));
   const competitionStartsAt = parseRequiredDate(stringField(formData, 'competitionStartsAt'));
   const competitionEndsAt = parseRequiredDate(stringField(formData, 'competitionEndsAt'));
+  const winnerSelectionMode = stringField(formData, 'winnerSelectionMode') || 'admin_selected';
 
   if (!isUuid(competitionId)) redirect(competitionsPath('Invalid competition reference.', 'error'));
+  if (winnerSelectionMode !== 'admin_selected') {
+    redirect(competitionsPath('Select a valid winner selection mode.', 'error'));
+  }
   if (name.length < 3 || name.length > 80) redirect(competitionsPath('Competition name must be between 3 and 80 characters.', 'error'));
   if (frequency !== 'daily' && frequency !== 'weekly') redirect(competitionsPath('Select a valid competition frequency.', 'error'));
   const entryFee = parseNonNegativeUsdcAmount(entryFeeRaw);
@@ -364,21 +404,30 @@ export async function updateCompetitionAction(formData: FormData): Promise<void>
   if (competition.status !== 'upcoming') redirect(competitionsPath('Only upcoming competitions can be edited before activation.', 'error'));
   if (competition.is_published) redirect(competitionsPath('Unpublish the competition before editing pre-activation details.', 'error'));
 
-  const { error } = await service.from('competitions').update({
+  const updatePayload = {
     name,
     description,
-    frequency,
-    entry_fee: entryFee,
+    frequency: frequency as 'daily' | 'weekly',
+    entry_fee: entryFee as unknown as number,
     max_participants: maxParticipants,
     registration_opens_at: registrationOpensAt.toISOString(),
     registration_closes_at: registrationClosesAt.toISOString(),
     competition_starts_at: competitionStartsAt.toISOString(),
     competition_ends_at: competitionEndsAt.toISOString(),
+  };
+
+  const { error } = await service.from('competitions').update({
+    ...updatePayload,
+    winner_selection_mode: winnerSelectionMode,
   }).eq('id', competitionId).eq('status', 'upcoming').eq('is_published', false);
+
+  if (error && isMissingWinnerSelectionColumnError(error)) {
+    redirect(competitionsPath('Winner approval migrations are required.', 'error'));
+  }
 
   if (error) redirect(competitionsPath('Unable to update competition details.', 'error'));
 
-  const audited = await writeAudit(profile.id, profile.role, 'competition.update', 'competition', competitionId, { name, frequency, entry_fee: entryFee, max_participants: maxParticipants });
+  const audited = await writeAudit(profile.id, profile.role, 'competition.update', 'competition', competitionId, { name, frequency, entry_fee: entryFee, max_participants: maxParticipants, winner_selection_mode: winnerSelectionMode });
   refreshAdminPaths('/admin/competitions');
   redirect(competitionsPath(audited ? 'Competition details updated.' : 'Competition updated, but the audit log entry could not be written.'));
 }
@@ -388,11 +437,50 @@ export async function transitionCompetitionStatusAction(formData: FormData): Pro
   const service = serviceClientOrRedirect('/admin/competitions');
   const competitionId = stringField(formData, 'competitionId');
   const nextStatus = stringField(formData, 'status') as CompetitionStatus;
-  const allowed: CompetitionStatus[] = ['upcoming','registration_open','registration_closed','in_progress','completed','settled','cancelled','paused'];
-  if (!isUuid(competitionId) || !allowed.includes(nextStatus)) redirect(competitionsPath('Invalid status transition request.', 'error'));
+  const allowed: CompetitionStatus[] = ['upcoming','registration_open','registration_closed','in_progress','completed','cancelled','paused'];
+  if (!isUuid(competitionId) || !allowed.includes(nextStatus)) {
+    redirect(
+      competitionsPath(
+        nextStatus === ('settled' as CompetitionStatus)
+          ? 'Manual settlement is blocked. Use Verified On-Chain Settlement after confirming CompetitionSettled on Base Sepolia.'
+          : 'Invalid status transition request.',
+        'error'
+      )
+    );
+  }
 
-  const { data: competition, error: loadError } = await service.from('competitions').select('id,status,paused_from_status,is_published').eq('id', competitionId).maybeSingle();
+  const { data: competition, error: loadError } = await service.from('competitions').select('*').eq('id', competitionId).maybeSingle();
   if (loadError || !competition) redirect(competitionsPath('Competition not found.', 'error'));
+
+  if (
+    competition.status === 'paused' &&
+    competition.paused_from_status === 'upcoming' &&
+    (nextStatus === 'in_progress' || nextStatus === 'registration_closed' || nextStatus === 'completed')
+  ) {
+    redirect(competitionsPath('Cannot skip registration stages when resuming an upcoming competition.', 'error'));
+  }
+
+  // Automatic winner selection must never be marked completed before scoring has finalized rankings.
+  // Admin-selected competitions may complete first; their winners are approved explicitly afterwards.
+  if (nextStatus === 'completed') {
+    const mode = (competition as { winner_selection_mode?: string | null }).winner_selection_mode;
+    if (mode !== 'admin_selected') {
+      const { count, error: scoreCountErr } = await (service.from('competition_scores' as any) as any)
+        .select('id', { count: 'exact', head: true })
+        .eq('competition_id', competitionId);
+      if (scoreCountErr) {
+        redirect(competitionsPath('Unable to confirm finalized scoring before completing the competition.', 'error'));
+      }
+      if (!count || count < 1) {
+        redirect(
+          competitionsPath(
+            'Automatic winner selection cannot complete before scoring finalizes rankings. Run scoring first.',
+            'error'
+          )
+        );
+      }
+    }
+  }
 
   const update: Partial<Database['public']['Tables']['competitions']['Update']> = { status: nextStatus };
   if (nextStatus === 'paused') {
@@ -423,6 +511,120 @@ export async function transitionCompetitionStatusAction(formData: FormData): Pro
   redirect(competitionsPath(audited ? `Competition status updated to ${nextStatus.replaceAll('_', ' ')}.` : 'Status updated, but the audit log entry could not be written.'));
 }
 
+export async function setWinnerSelectionModeAction(formData: FormData): Promise<void> {
+  const { profile } = await requireAdminProfile();
+  const service = serviceClientOrRedirect('/admin/competitions');
+
+  const competitionId = stringField(formData, 'competitionId');
+  const mode = stringField(formData, 'winnerSelectionMode');
+  if (!isUuid(competitionId) || mode !== 'admin_selected') {
+    redirect(competitionsPath('Invalid winner selection mode request.', 'error'));
+  }
+
+  const { data: competition, error: loadError } = await service
+    .from('competitions')
+    .select('*')
+    .eq('id', competitionId)
+    .maybeSingle();
+  if (loadError || !competition) redirect(competitionsPath('Competition not found.', 'error'));
+
+  const status = (competition as { status: string }).status;
+  if (status === 'settled' || status === 'cancelled') {
+    redirect(competitionsPath('Winner selection mode cannot change after settlement or cancellation.', 'error'));
+  }
+  if ((competition as { winner_selection_mode?: string | null }).winner_selection_mode === mode) {
+    redirect(competitionsPath('Winner selection mode is already set.', 'error'));
+  }
+
+  const { error } = await service
+    .from('competitions')
+    .update({ winner_selection_mode: mode } as never)
+    .eq('id', competitionId).eq('status', status as CompetitionStatus).eq('winner_selection_mode', 'automatic');
+  if (error) {
+    redirect(
+      competitionsPath(
+        isMissingWinnerSelectionColumnError(error)
+          ? 'Winner selection mode requires the pending winner-selection migration (20261211000005).'
+          : 'Unable to update winner selection mode.',
+        'error'
+      )
+    );
+  }
+
+  const audited = await writeAudit(
+    profile.id,
+    profile.role,
+    'competition.winner_selection_mode',
+    'competition',
+    competitionId,
+    { mode }
+  );
+  refreshAdminPaths('/admin/competitions');
+  redirect(
+    competitionsPath(
+      audited
+        ? 'Administrator approval is required for settlement.'
+        : 'Winner selection mode updated, but the audit log entry could not be written.'
+    )
+  );
+}
+
+export async function approveCompetitionWinnersAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+  const service = serviceClientOrRedirect('/admin/competitions');
+
+  const competitionId = stringField(formData, 'competitionId');
+  const note = stringField(formData, 'approvalNote');
+  const winnerUserIds = formData
+    .getAll('winnerUserIds')
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+
+  if (!isUuid(competitionId)) {
+    redirect(competitionsPath('Invalid competition reference.', 'error'));
+  }
+  if (winnerUserIds.length === 0) {
+    redirect(competitionsPath('Select at least one verified winner to approve.', 'error'));
+  }
+  if (winnerUserIds.some((id) => !isUuid(id))) {
+    redirect(competitionsPath('Winner selection contains an invalid participant reference.', 'error'));
+  }
+
+  const winners = winnerUserIds.map(userId => {
+    const amount = parseUsdcAmount(stringField(formData, `payout_${userId}`));
+    if (!amount) redirect(competitionsPath('Enter a positive USDC payout with up to six decimals for each winner.', 'error'));
+    return { userId, amountBaseUnits: BigInt(amount) };
+  });
+  const res = await approveAdminSelectedWinners(
+    {
+      competitionId,
+      approvedByUserId: profile.id,
+      note: note || null,
+      winners,
+    },
+    service
+  );
+  if (!res.ok) redirect(competitionsPath(res.error, 'error'));
+
+  await writeAudit(profile.id, profile.role, 'competition.winners_approved', 'competition', competitionId, {
+    approval_batch_id: res.batchId,
+    winner_count: res.plan.winners.length,
+    result_hash: res.plan.resultHash,
+    total_distributable_base_units: res.plan.totalDistributableBaseUnits.toString(),
+    winners: res.plan.winnerUserIds,
+    amounts_base_units: res.plan.amounts.map(String),
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  redirect(
+    competitionsPath(
+      `Approved ${res.plan.winners.length} winner(s). Settlement plan result hash ${res.plan.resultHash.slice(0, 10)}… is ready for on-chain settlement.`
+    )
+  );
+}
+
 export async function cancelCompetitionAction(formData: FormData): Promise<void> {
   const { profile } = await requireAdminProfile();
   const service = serviceClientOrRedirect('/admin/competitions');
@@ -450,6 +652,23 @@ export async function cancelCompetitionAction(formData: FormData): Promise<void>
 
   if (competition.is_settled) {
     redirect(competitionsPath('Settled competitions cannot be cancelled.', 'error'));
+  }
+
+  // If the competition is linked to on-chain CompetitionEscrow, refuse DB-only cancellation
+  // so database state cannot diverge from on-chain escrow refunds.
+  const { data: escrowLink } = await (service.from('competitions') as any)
+    .select('escrow_competition_id')
+    .eq('id', competitionId)
+    .maybeSingle();
+  const linkedEscrowId = (escrowLink as { escrow_competition_id?: string | number | null } | null)
+    ?.escrow_competition_id;
+  if (linkedEscrowId) {
+    redirect(
+      competitionsPath(
+        `This competition is linked to on-chain CompetitionEscrow #${linkedEscrowId}. Cancel it on Base Sepolia first, then submit the confirmed CompetitionCancelled tx hash under Base Sepolia Escrow Verification.`,
+        'error'
+      )
+    );
   }
 
   const { error } = await service
@@ -618,3 +837,219 @@ export async function updateUserStatusAction(formData: FormData): Promise<void> 
   );
 }
 
+function financialsPath(message: string, tone: 'success' | 'error' = 'success'): string {
+  return `/admin/financials?message=${encodeURIComponent(message)}&tone=${tone}`;
+}
+
+export async function linkEscrowCompetitionAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const competitionId = stringField(formData, 'competitionId');
+  const txHash = stringField(formData, 'txHash');
+  if (!isUuid(competitionId) || !txHash) {
+    redirect(competitionsPath('Valid competition ID and Base Sepolia tx hash are required.', 'error'));
+  }
+
+  const res = await verifyAndLinkEscrowCompetition({
+    competitionId,
+    txHash,
+    actorUserId: profile.id,
+  });
+  if (!res.ok) {
+    redirect(competitionsPath(res.error, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, 'escrow.link_competition', 'competition', competitionId, {
+    escrow_competition_id: res.escrowCompetitionId.toString(),
+    tx_hash: txHash,
+    confirmations: res.confirmations,
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  redirect(
+    competitionsPath(
+      `Verified CompetitionCreated on Base Sepolia (#${res.escrowCompetitionId.toString()}, ${res.confirmations} confirmations).`
+    )
+  );
+}
+
+export async function verifyAdminPrizeFundingAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const competitionId = stringField(formData, 'competitionId');
+  const txHash = stringField(formData, 'txHash');
+  if (!isUuid(competitionId) || !txHash) {
+    redirect(competitionsPath('Valid competition ID and Base Sepolia AdminPrizeContributed tx hash are required.', 'error'));
+  }
+
+  const res = await verifyAndRecordAdminPrizeFunding({
+    competitionId,
+    txHash,
+    adminUserId: profile.id,
+  });
+  if (!res.ok) {
+    redirect(competitionsPath(res.error, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, 'escrow.admin_prize_fund_verified', 'competition', competitionId, {
+    escrow_competition_id: res.escrowCompetitionId.toString(),
+    admin_wallet: res.adminWalletAddress,
+    amount_base_units: res.amountBaseUnits.toString(),
+    tx_hash: txHash,
+    confirmations: res.confirmations,
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  revalidatePath('/admin/financials');
+  redirect(
+    competitionsPath(
+      `Verified ${formatUSDC(res.amountBaseUnits)} USDC gross admin funding on Base Sepolia (${res.confirmations} confirmations, 5% combined-gross fee applied).`
+    )
+  );
+}
+
+export async function verifyEscrowSettlementAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const competitionId = stringField(formData, 'competitionId');
+  const txHash = stringField(formData, 'txHash');
+  if (!isUuid(competitionId) || !txHash) {
+    redirect(competitionsPath('Valid competition ID and Base Sepolia CompetitionSettled tx hash are required.', 'error'));
+  }
+
+  const res = await verifyAndConfirmEscrowSettlement({
+    competitionId,
+    txHash,
+    actorUserId: profile.id,
+  });
+  if (!res.ok) {
+    redirect(competitionsPath(res.error, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, 'escrow.settlement_verified', 'competition', competitionId, {
+    result_hash: res.resultHash,
+    winner_count: res.winnerCount,
+    total_distributed_base_units: res.totalDistributedBaseUnits.toString(),
+    tx_hash: txHash,
+    confirmations: res.confirmations,
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  revalidatePath('/admin/financials');
+  redirect(
+    competitionsPath(
+      `Verified CompetitionSettled on Base Sepolia (${res.winnerCount} winners, ${formatUSDC(res.totalDistributedBaseUnits)} USDC, ${res.confirmations} confirmations).`
+    )
+  );
+}
+
+export async function verifyEscrowLifecycleTxAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const competitionId = stringField(formData, 'competitionId');
+  const txHash = stringField(formData, 'txHash');
+  const expectedType = stringField(formData, 'expectedType') as 'cancel' | 'prize_claim' | 'fee_claim' | 'refund';
+  if (
+    !isUuid(competitionId) ||
+    !txHash ||
+    !['cancel', 'prize_claim', 'fee_claim', 'refund'].includes(expectedType)
+  ) {
+    redirect(competitionsPath('Invalid escrow lifecycle verification input.', 'error'));
+  }
+
+  const res = await verifyAndRecordEscrowLifecycleTx({
+    competitionId,
+    txHash,
+    actorUserId: profile.id,
+    expectedType,
+  });
+  if (!res.ok) {
+    redirect(competitionsPath(res.error, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, `escrow.${expectedType}_verified`, 'competition', competitionId, {
+    event_name: res.eventName,
+    tx_hash: txHash,
+    confirmations: res.confirmations,
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  revalidatePath('/admin/financials');
+  redirect(competitionsPath(`Verified ${res.eventName} on Base Sepolia (${res.confirmations} confs).`));
+}
+
+export async function verifyParticipantEscrowEntryAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(competitionsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const competitionId = stringField(formData, 'competitionId');
+  const participantUserId = stringField(formData, 'participantUserId');
+  const txHash = stringField(formData, 'txHash');
+  if (!isUuid(competitionId) || !isUuid(participantUserId) || !txHash) {
+    redirect(competitionsPath('Valid competition ID, participant user ID, and Base Sepolia CompetitionEntered tx hash are required.', 'error'));
+  }
+
+  const res = await verifyAndRecordParticipantEscrowEntry({
+    competitionId,
+    participantUserId,
+    txHash,
+  });
+  if (!res.ok) {
+    redirect(competitionsPath(res.error, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, 'escrow.participant_entry_verified', 'competition', competitionId, {
+    escrow_competition_id: res.escrowCompetitionId.toString(),
+    participant_user_id: participantUserId,
+    participant_wallet: res.participantAddress,
+    entry_fee_base_units: res.entryFeeBaseUnits.toString(),
+    tx_hash: txHash,
+    confirmations: res.confirmations,
+  });
+
+  refreshAdminPaths('/admin/competitions');
+  revalidatePath('/admin/financials');
+  redirect(
+    competitionsPath(
+      `Verified CompetitionEntered on Base Sepolia (#${res.escrowCompetitionId.toString()}, ${res.confirmations} confs).`
+    )
+  );
+}
+
+export async function adminReleaseWithdrawalAction(formData: FormData): Promise<void> {
+  const { profile } = await requireFinancialAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(financialsPath(fin.reason ?? 'Not authorized.', 'error'));
+
+  const withdrawalId = stringField(formData, 'withdrawalId');
+  const reason = stringField(formData, 'reason') || 'Released by administrator (signing disabled)';
+  if (!isUuid(withdrawalId)) {
+    redirect(financialsPath('Invalid withdrawal ID.', 'error'));
+  }
+
+  const service = serviceClientOrRedirect('/admin/financials');
+  const { error } = await (service.rpc as any)('release_usdc_withdrawal_reservation', {
+    p_withdrawal_id: withdrawalId,
+    p_failure_reason: reason.slice(0, 240),
+  });
+  if (error) {
+    redirect(financialsPath(`Failed to release withdrawal reservation: ${error.message}`, 'error'));
+  }
+
+  await writeAudit(profile.id, profile.role, 'usdc.withdrawal_released', 'withdrawal', withdrawalId, {
+    reason: reason.slice(0, 240),
+  });
+
+  revalidatePath('/admin/financials');
+  revalidatePath('/wallet');
+  redirect(financialsPath('Withdrawal reservation released back to user available balance.'));
+}

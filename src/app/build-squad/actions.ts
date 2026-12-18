@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getSupabaseServerClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 import { TEAM_SIZE } from '@/lib/tiers';
 
@@ -27,7 +28,7 @@ export async function saveDraftSquadAction(
   formData: FormData
 ): Promise<SaveDraftSquadState> {
   if (!isSupabaseConfigured()) {
-    return { ok: false, message: 'Supabase is not configured. Draft squad was not saved.' };
+    return { ok: false, message: 'Supabase is not configured. Draft team was not saved.' };
   }
 
   const raw = {
@@ -39,7 +40,10 @@ export async function saveDraftSquadAction(
 
   const parsed = SaveDraftSquadSchema.safeParse(raw);
   if (!parsed.success) {
-    return { ok: false, message: `A team needs exactly ${TEAM_SIZE} coins, one from each tier. Squad was not saved.` };
+    return {
+      ok: false,
+      message: `A team needs exactly ${TEAM_SIZE} coins, one from each tier. Team was not saved.`,
+    };
   }
 
   const { squadId, name, captainCoinId, coinIds } = parsed.data;
@@ -50,15 +54,15 @@ export async function saveDraftSquadAction(
   if (!unique.has(captainCoinId)) {
     return { ok: false, message: 'Captain must be one of the selected coins.' };
   }
-  // Tier and budget rules are enforced by save_draft_squad against current rankings.
+  // Tier and 500-point budget rules are enforced atomically by save_draft_squad against current rankings.
 
   try {
-    const supabase = await getSupabaseServerClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return { ok: false, message: 'You must be logged in to save a squad.' };
+    const user = await getCurrentUser();
+    if (!user) {
+      return { ok: false, message: 'You must be logged in to save a team.' };
     }
 
+    const supabase = await getSupabaseServerClient();
     const { data, error } = await (supabase.rpc as any)('save_draft_squad', {
       p_squad_id: squadId ?? null,
       p_name: name ?? null,
@@ -67,12 +71,20 @@ export async function saveDraftSquadAction(
     });
 
     if (error) {
-      return { ok: false, message: error.message || 'Failed to save squad.' };
+      const msg = error.message || 'Failed to save team.';
+      if (/Could not find the function.*save_draft_squad|column.*tier.*does not exist/i.test(msg)) {
+        return {
+          ok: false,
+          message:
+            'Saving five-tier teams requires database migration 20261211000000_five_tier_team_structure.sql to be applied to this Supabase project.',
+        };
+      }
+      return { ok: false, message: msg };
     }
 
     const row = Array.isArray(data) ? data[0] : data;
     if (!row?.squad_id) {
-      return { ok: false, message: 'Squad save did not return a confirmation. Nothing was confirmed as saved.' };
+      return { ok: false, message: 'Team save did not return a confirmation. Nothing was confirmed as saved.' };
     }
 
     revalidatePath('/build-squad');
@@ -81,13 +93,13 @@ export async function saveDraftSquadAction(
 
     return {
       ok: true,
-      message: 'Squad saved to your account.',
+      message: 'Team saved to your account.',
       squadId: row.squad_id,
       totalFP: row.total_fp,
       coinCount: row.coin_count ?? coinIds.length,
       savedAt: row.saved_at,
     };
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : 'Failed to save squad.' };
+    return { ok: false, message: err instanceof Error ? err.message : 'Failed to save team.' };
   }
 }

@@ -5,7 +5,12 @@ import { useFormState } from 'react-dom';
 import Link from 'next/link';
 import { resendVerificationAction, verifyEmailOtpAction } from '@/app/(auth)/actions';
 import type { AuthState } from '@shared/auth/action-state';
-import { EMAIL_OTP_LENGTH, emailSchema, maskEmailAddress } from '@shared/auth/validation';
+import {
+  EMAIL_OTP_LENGTH,
+  emailSchema,
+  maskEmailAddress,
+  sanitizeNextPath,
+} from '@shared/auth/validation';
 import { cn } from '@/lib/utils';
 import { AuthField } from './auth-field';
 import { SubmitButton } from './submit-button';
@@ -14,7 +19,14 @@ import { TurnstileCaptcha, useTurnstile } from './turnstile';
 const initialState: AuthState = { status: 'idle' };
 const DEFAULT_RESEND_COOLDOWN_SECONDS = 60;
 
-export function VerifyEmailForm({ email: initialEmail }: { email?: string }) {
+export function VerifyEmailForm({
+  email: initialEmail,
+  nextPath,
+}: {
+  email?: string;
+  nextPath?: string;
+}) {
+  const safeNextPath = sanitizeNextPath(nextPath);
   const normalizedInitialEmail = initialEmail?.trim().toLowerCase() ?? '';
   const hasValidInitialEmail = emailSchema.safeParse(normalizedInitialEmail).success;
 
@@ -188,6 +200,7 @@ export function VerifyEmailForm({ email: initialEmail }: { email?: string }) {
       ) : null}
 
       <form action={verifyAction} className="space-y-5" noValidate>
+        <input type="hidden" name="next" value={safeNextPath} />
         {verifyState.message ? (
           <div
             role="alert"

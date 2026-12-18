@@ -10,5 +10,16 @@ crons = ["*/15 * * * *"]
 # Base URL of deployed Next.js app (no trailing slash required)
 APP_BASE_URL = "https://crypto-fantasy-league-ten.vercel.app"
 
+# Isolated free staging environment (deploy ONLY after approval with `wrangler deploy --env staging`)
+[env.staging]
+name = "crypto-fantasy-market-data-staging"
+
+[env.staging.triggers]
+crons = ["*/15 * * * *"]
+
+[env.staging.vars]
+# Replace with the Vercel Preview staging URL before deploying staging worker
+APP_BASE_URL = ""
+
 # Secrets (set via wrangler secret put, never commit):
 # - MARKET_AUTOMATION_SECRET (must match app server env)

@@ -18,5 +18,5 @@
 
 ## 4. Smart Contract Security (`CompetitionEscrow.sol`)
 - Uses OpenZeppelin v5.1.0 `SafeERC20`, `AccessControl`, `ReentrancyGuard`, and `Pausable`.
-- No arbitrary admin withdrawal/sweep function, no ETH/USDC mixing, 5% fee strictly on participant entries (0% on admin contributions), immutable `resultHash` commitment, on-chain top-50% winner cap with verified cutoff tie equality, deterministic rounding-dust handling (0 stranded funds), and 100% cancellation refunds.
+- No arbitrary admin withdrawal/sweep function, no ETH/USDC mixing, 0% deposit fee, 5% fee on combined gross competition funding (participant entries + admin contributions, including admin-funded free-to-play competitions), immutable `resultHash` commitment, on-chain top-50% winner cap with verified cutoff tie equality, deterministic rounding-dust handling (0 stranded funds), and 100% cancellation refunds for both participants and admins (0% fee retained).
 - **Audit caveat:** Passing Foundry tests (`15/15`, including reentrancy and 256 fuzz runs) does **NOT** replace an independent external smart contract audit prior to deploying with real funds.

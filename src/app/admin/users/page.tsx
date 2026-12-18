@@ -172,6 +172,7 @@ export default async function AdminUsersPage({
                             username={user.username}
                             currentRole={user.role as AppRole}
                             actorRole={actor.role as AppRole}
+                            actorIsFoundingSuperAdmin={isFoundingSuperAdmin(actor.id)}
                           />
                         ) : null}
 

@@ -1,7 +1,9 @@
 import 'server-only';
 
 import { getSupabaseServerClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
+import { filterPublicCompetitions } from '@shared/competitions/public-visibility';
 
 export type LeaderboardEntry = {
   rank: number | null;
@@ -38,17 +40,19 @@ function n(v: unknown): number {
   return Number.isFinite(num) ? num : 0;
 }
 
-export async function loadLeaderboard(competitionId?: string): Promise<LeaderboardLoadResult> {
+export async function loadLeaderboard(
+  competitionId?: string,
+  options?: { strictCompetitionId?: boolean }
+): Promise<LeaderboardLoadResult> {
   if (!isSupabaseConfigured()) {
     return { configured: false, competitions: [], selectedCompetitionId: null, entries: [], currentUserRank: null, error: 'Supabase is not configured.' };
   }
 
-  const supabase = await getSupabaseServerClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const [user, supabase] = await Promise.all([getCurrentUser(), getSupabaseServerClient()]);
 
   const { data: comps, error: compErr } = await supabase
     .from('competitions')
-    .select('id,name,status,competition_starts_at,competition_ends_at,current_participants')
+    .select('*')
     .eq('is_published', true)
     .in('status', ['in_progress', 'registration_closed', 'completed', 'settled'])
     .order('competition_ends_at', { ascending: false })
@@ -57,7 +61,7 @@ export async function loadLeaderboard(competitionId?: string): Promise<Leaderboa
     return { configured: true, competitions: [], selectedCompetitionId: null, entries: [], currentUserRank: null, error: `Failed to load competitions: ${compErr.message}` };
   }
 
-  const competitions: LeaderboardCompetition[] = (comps ?? []).map((c: any) => ({
+  const competitions: LeaderboardCompetition[] = filterPublicCompetitions((comps ?? []) as any[]).map((c) => ({
     id: c.id,
     name: c.name,
     status: c.status,
@@ -66,8 +70,12 @@ export async function loadLeaderboard(competitionId?: string): Promise<Leaderboa
     entryCount: c.current_participants ?? null,
   }));
 
-  const selectedCompetitionId = competitionId && competitions.some((c) => c.id === competitionId)
-    ? competitionId
+  const selectedCompetitionId = competitionId
+    ? competitions.some((c) => c.id === competitionId)
+      ? competitionId
+      : options?.strictCompetitionId
+        ? null
+        : (competitions[0]?.id ?? null)
     : (competitions[0]?.id ?? null);
 
   if (!selectedCompetitionId) {

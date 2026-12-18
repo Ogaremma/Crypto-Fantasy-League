@@ -37,8 +37,8 @@
 ### [HIGH-1] Missing Separate Admin Prize Contribution Accounting & On-Chain Verification
 - **Lines:** 24–38 (`struct Competition`), 192–195 (`enterCompetition`)
 - **Detail:** `Competition` has only a single `prizePool` field populated by participant entry fees. There is no `addAdminPrizeContribution(uint256 competitionId, uint256 amount)` function pulling verified USDC from an authorized administrator's wallet, and no separation between `participantEntryPool` and `adminPrizeContributionPool`.
-- **Impact:** Cannot verify on-chain that admin prize contributions came from an administrator's wallet or guarantee that the 5% platform fee (`PLATFORM_FEE_BPS = 500`) is applied **only** to accepted participant entry pools and never to deposits or admin contributions.
-- **Remediation:** Track `participantEntryPool`, `platformFee`, and `adminPrizePool` separately. Pull admin prize contributions via `usdc.safeTransferFrom(msg.sender, address(this), amount)` restricted to `ADMIN_ROLE`, emitting `AdminPrizeContributed(competitionId, msg.sender, amount)` with `0%` fee deducted.
+- **Impact:** Cannot verify on-chain that admin prize contributions came from an administrator's wallet or guarantee that the 5% platform fee (`PLATFORM_FEE_BPS = 500`) is applied consistently to combined gross competition funding (participant entries + admin contributions, never to user deposits) with 100% refunds on cancellation.
+- **Remediation:** Track `participantEntryPool`, `platformFeeAccrued`, and `adminPrizePool` separately. Pull admin prize contributions via `usdc.safeTransferFrom(msg.sender, address(this), amount)` restricted to `COMPETITION_ADMIN_ROLE`, emitting `AdminPrizeContributed(competitionId, msg.sender, amount)`, computing the 5% fee across combined gross funding (`participantEntryPool + adminPrizePool`), and refunding 100% of gross contributions (0% fee retained) to participants and admins if cancelled.
 
 ### [HIGH-2] Missing Winner Payout, Tie-Splitting, and Cancellation Refund Logic
 - **Lines:** Entire contract

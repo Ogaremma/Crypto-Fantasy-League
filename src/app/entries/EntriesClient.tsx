@@ -167,6 +167,27 @@ export function EntriesClient({
                         {hasScore ? (
                           <span className="badge-accent font-mono">{entry.finalScore!.toFixed(2)} pts</span>
                         ) : null}
+                        {entry.prizeClaim ? (
+                          <span
+                            className={
+                              entry.prizeClaim.creditStatus === 'credited'
+                                ? 'badge-success font-mono'
+                                : entry.prizeClaim.creditStatus === 'failed'
+                                  ? 'badge-danger font-mono'
+                                  : 'badge-neutral font-mono'
+                            }
+                            title={entry.prizeClaim.creditError ?? undefined}
+                          >
+                            {formatUSDC(safeParseBigInt(entry.prizeClaim.amountBaseUnits))} USDC{' '}
+                            {entry.prizeClaim.creditStatus === 'credited'
+                              ? 'credited'
+                              : entry.prizeClaim.creditStatus === 'failed'
+                                ? 'credit failed'
+                                : entry.prizeClaim.status === 'claimed'
+                                  ? 'awaiting credit'
+                                  : 'claimable'}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
@@ -202,7 +223,7 @@ export function EntriesClient({
                                 ) : null}
                               </div>
                               <div className="mt-0.5 font-mono text-[11px] text-[var(--color-text-tertiary)]">
-                                {coin.fpPriceSnapshot} FP
+                                {coin.tier ? `T${coin.tier} · ` : ''}{coin.fpPriceSnapshot} pts
                               </div>
                             </div>
                           ))}

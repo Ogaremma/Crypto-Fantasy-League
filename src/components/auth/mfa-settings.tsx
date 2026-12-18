@@ -162,7 +162,7 @@ export function MfaSettings() {
           {/* The QR code is provided by Supabase as a data URI. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={`data:image/svg+xml;utf-8,${enrolling.qrCode}`}
+            src={enrolling.qrCode.startsWith('data:image/svg+xml') ? enrolling.qrCode : `data:image/svg+xml;utf8,${encodeURIComponent(enrolling.qrCode)}`}
             alt="Authenticator app QR code"
             className="mx-auto h-40 w-40 rounded-lg bg-white p-2"
           />

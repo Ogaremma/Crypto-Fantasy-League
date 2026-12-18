@@ -65,3 +65,7 @@ contracts/lib/
 # Local tooling / scratch
 .tmp/
 supabase/.temp/
+
+# Local disposable key material
+tmp-disposable-*-key.json
+tmp-*.key.json

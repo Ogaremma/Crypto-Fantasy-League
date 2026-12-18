@@ -60,7 +60,6 @@ describe('squad-validation (five-tier teams)', () => {
   });
 
   it('rejects two coins from the same tier, even with five coins', () => {
-    // Two Tier 1 coins and no Tier 5 coin.
     const result = validateSquad({ selectedCoinIds: ['t1a', 't1b', 't2b', 't3b', 't4b'], captainCoinId: 't1a', availableCoins: coins });
     expect(result.isValid).toBe(false);
     expect(result.errors.some((e) => e.code === 'DUPLICATE_TIER' && e.tier === 1)).toBe(true);

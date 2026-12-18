@@ -27,12 +27,14 @@ export default function CompetitionsListClient({
   competitions,
   configured,
   loadError,
+  authenticated,
   hasReadySquad,
   squadError,
 }: {
   competitions: CompetitionRow[];
   configured: boolean;
   loadError: string | null;
+  authenticated: boolean;
   hasReadySquad: boolean;
   squadError: string | null;
 }) {
@@ -62,14 +64,31 @@ export default function CompetitionsListClient({
           {loadError && <div className="card-glass mb-6 border-[var(--color-negative)] p-4 text-sm text-[var(--color-negative)]">{loadError}</div>}
           {!configured && <div className="card-glass mb-6 p-4 text-sm text-[var(--color-text-secondary)]">Supabase is not configured, so no live competitions can be shown.</div>}
 
-          {!hasReadySquad && configured && !loadError && (
+          {!authenticated && configured && !loadError && (
+            <div className="card-glass mb-6 border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 sm:mb-8">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--color-text-primary)]">Browse competitions without an account</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                    Saved squads and entries require an account. You can preview the squad builder first.
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col gap-2 sm:ml-auto sm:flex-row">
+                  <Link href={`/login?next=${encodeURIComponent('/competitions')}`} className="btn-outline btn-sm w-full sm:w-auto">Log in</Link>
+                  <Link href={`/signup?next=${encodeURIComponent('/competitions')}`} className="btn-primary btn-sm w-full sm:w-auto">Create free account</Link>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {authenticated && !hasReadySquad && configured && !loadError && (
             <div className="card-glass mb-6 border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-4 sm:mb-8">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="flex items-start gap-3 sm:items-center">
                   <svg className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)] sm:mt-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[var(--color-text-primary)]">No ready saved squad found</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">{squadError ?? 'Build and save a valid draft squad (captain + within FP budget) before joining.'}</p>
+                    <p className="text-sm font-medium text-[var(--color-text-primary)]">No ready five-tier team found</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">{squadError ?? 'Build and save a valid five-tier team (5 coins, one per tier, ≤ 500 points + captain) before joining.'}</p>
                   </div>
                 </div>
                 <Link href="/build-squad" className="btn-primary btn-sm w-full shrink-0 sm:ml-auto sm:w-auto">Build Squad</Link>
@@ -120,7 +139,7 @@ export default function CompetitionsListClient({
                       </div>
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <Link href={`/competitions/${comp.id}`} className="btn-secondary w-full sm:w-auto">View</Link>
-                        {isOpen && <Link href={`/competitions/${comp.id}`} className="btn-primary w-full sm:w-auto">{hasReadySquad ? 'Join' : 'Build Squad'}</Link>}
+                        {isOpen && <Link href={`/competitions/${comp.id}`} className="btn-primary w-full sm:w-auto">{!authenticated ? 'Sign in to join' : hasReadySquad ? 'Join' : 'Build Squad'}</Link>}
                       </div>
                     </div>
                   </div>

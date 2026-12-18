@@ -17,8 +17,9 @@
 2. **Scoring:** Active formula is `pct_change_v1` (`competitions.scoring_version` default); `winsorized_mean_v2` is opt-in per competition. Only starters score; captain receives `2x`; substitutes score `0`.
 3. **Commitment Hash:** `computeCompetitionResultHash(competitionId, scoringVersion, rankedParticipants)` generates a deterministic `keccak256` commitment stored immutably on-chain via `CompetitionEscrow.settleCompetition(..., resultHash)`.
 4. **Prize Distribution & Ties:**
-   - 5% platform fee (`500 bps`) applies **only** to `participantEntryPool`.
-   - 0% platform fee on verified on-chain `adminPrizePool`.
+   - 0% fee on USDC deposits; no extra entry surcharge on top of participant stakes.
+   - 5% platform fee (`500 bps`) applies to **total gross competition funding** (`participantEntryPool + adminPrizePool`), including admin-funded free-to-play competitions; 95% remains available for prizes.
+   - On cancellation, participants and admins receive 100% of their gross contributions back (0% platform fee retained).
    - Top 50% winners (`max(1, floor(N / 2))`) with equal splitting of combined position allocations for tied ranks, including ties spanning the 50% cutoff (`cutoffTieCount`).
    - Integer-division rounding dust (`< winners.length`) deterministically awarded to `winners[0]` so zero USDC is stranded.
 5. **Reconciliation:** `reconcileSettlementAgainstOnChain()` verifies `resultHash`, `totalDistributed`, and `winnerCount` against on-chain `CompetitionSettled` events before marking DB settlement complete.

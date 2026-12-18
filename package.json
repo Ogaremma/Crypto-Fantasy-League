@@ -10,10 +10,14 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
+    "test:signing-phase3": "jest --runInBand src/lib/__tests__/signing-worker-phase3.test.ts",
+    "signing:worker:local": "npx tsx backend/signing/worker/local-anvil-worker.ts",
     "contracts:install": "cd contracts && forge install foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-git",
     "contracts:build": "forge build",
     "contracts:test": "forge test",
-    "contracts:clean": "forge clean"
+    "contracts:clean": "forge clean",
+    "dev:staging": "node scripts/run-next-with-env.mjs .env.local.staging dev",
+    "wallet:xpub": "ts-node --transpile-only --project scripts/tsconfig.wallet-xpub.json scripts/generate-wallet-hd-xpub.ts"
   },
   "dependencies": {
     "@marsidev/react-turnstile": "^1.6.4",
@@ -21,6 +25,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "2.120.0",
     "@tanstack/react-query": "5.56.2",
+    "@turnkey/webauthn-stamper": "0.6.1",
     "clsx": "2.1.1",
     "next": "15.5.29",
     "react": "18.3.1",

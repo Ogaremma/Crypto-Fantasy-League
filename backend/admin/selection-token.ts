@@ -14,9 +14,19 @@ interface SelectionTokenPayload {
 function getSigningSecret(): string {
   // Derive from server-only env vars without ever exposing or logging the secret.
   const base =
-    process.env.ADMIN_SELECTION_TOKEN_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'local-dev-admin-selection-fallback';
+    process.env.ADMIN_SELECTION_TOKEN_SECRET?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!base) {
+    if (process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development') {
+      return crypto
+        .createHash('sha256')
+        .update('cfl-admin-selection-v1:local-dev-admin-selection-fallback')
+        .digest('hex');
+    }
+    throw new Error(
+      'Admin selection token signing secret is not configured (set ADMIN_SELECTION_TOKEN_SECRET or SUPABASE_SERVICE_ROLE_KEY).'
+    );
+  }
   return crypto.createHash('sha256').update(`cfl-admin-selection-v1:${base}`).digest('hex');
 }
 

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { isSupabaseConfigured } from '@/lib/config';
 import { getSupabaseServerClient } from '@backend/supabase/server';
+import { provisionInAppWalletForUser } from '@backend/wallet/service';
 import { sanitizeNextPath } from '@shared/auth/validation';
 
 export async function GET(request: NextRequest) {
@@ -20,13 +21,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = await getSupabaseServerClient();
-    const { error } = await supabase.auth.verifyOtp({
+    const { data, error } = await supabase.auth.verifyOtp({
       token_hash: tokenHash,
       type,
     });
 
     if (error) {
       return NextResponse.redirect(new URL('/login?error=verification_failed', request.url));
+    }
+
+    if (data?.user?.id) {
+      await provisionInAppWalletForUser(data.user.id).catch(() => null);
     }
   } catch {
     return NextResponse.redirect(new URL('/login?error=verification_failed', request.url));

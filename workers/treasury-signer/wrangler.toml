@@ -1,0 +1,27 @@
+name = "crypto-fantasy-treasury-signer"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Runs the treasury signing drain loop. Disabled unless TREASURY_WORKER_ENABLED=true.
+[triggers]
+crons = ["*/2 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+TREASURY_WORKER_ENABLED = "false"
+TREASURY_WORKER_ID = "treasury-signer-v1"
+REQUIRED_CONFIRMATIONS = "12"
+LEASE_SECONDS = "60"
+MAX_BATCH = "5"
+MAX_SINGLE_WITHDRAWAL_BASE_UNITS = "1000000000"
+
+# Secrets (set via `wrangler secret put ... --env <env>`, never commit values):
+# - TREASURY_PRIVATE_KEY            dedicated Base Sepolia treasury signer key (testnet only)
+# - TREASURY_ADDRESS                public address of that key (worker refuses startup mismatch)
+# - SUPABASE_SERVICE_ROLE_KEY       service role key of the TARGET Supabase project
+# - SUPABASE_URL                    https URL of the TARGET Supabase project
+# - BASE_SEPOLIA_RPC_URL            https Base Sepolia RPC URL
+# - TREASURY_WORKER_HMAC_SECRET     >=16 char secret for POST /run trigger auth

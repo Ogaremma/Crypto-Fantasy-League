@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   getSupabasePublishableKey,
   getSupabaseUrl,
@@ -8,6 +8,7 @@ import {
   env,
 } from '@/lib/config';
 import type { Database } from '@/types/database';
+import { fetchSupabaseWithTimeout } from './fetch';
 
 type CookieStore = Awaited<ReturnType<typeof cookies>>;
 type CookieSetOptions = Parameters<CookieStore['set']>[2];
@@ -26,6 +27,7 @@ export async function getSupabaseServerClient() {
     getSupabaseUrl() as string,
     getSupabasePublishableKey() as string,
     {
+      global: { fetch: fetchSupabaseWithTimeout },
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -44,22 +46,35 @@ export async function getSupabaseServerClient() {
   );
 }
 
+let cachedServiceClient: { key: string; client: SupabaseClient<Database> } | null = null;
+
 /**
  * Server-only Supabase client using the service role key.
- * Never import this module into a Client Component.
+ * Reuses a singleton client per (url, serviceKey) in-process to avoid recreating
+ * clients on every database call. Never import this module into a Client Component.
  */
 export function getSupabaseServiceClient() {
-  if (!env.SUPABASE_SERVICE_ROLE_KEY) {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
   }
-  if (!getSupabaseUrl()) {
+  const url = getSupabaseUrl();
+  if (!url) {
     throw new Error('NEXT_PUBLIC_SUPABASE_URL is not configured');
   }
 
-  return createClient<Database>(getSupabaseUrl() as string, env.SUPABASE_SERVICE_ROLE_KEY, {
+  const cacheKey = `${url}:${serviceKey.length}:${serviceKey.slice(-6)}`;
+  if (cachedServiceClient && cachedServiceClient.key === cacheKey) {
+    return cachedServiceClient.client;
+  }
+
+  const client = createClient<Database>(url, serviceKey, {
+    global: { fetch: fetchSupabaseWithTimeout },
     auth: {
       autoRefreshToken: false,
       persistSession: false,
     },
   });
+  cachedServiceClient = { key: cacheKey, client };
+  return client;
 }

@@ -219,6 +219,63 @@ describe('Six-digit email OTP verification flow', () => {
     });
   });
 
+  it('preserves a safe next path through signup and email verification', async () => {
+    const nextPath = '/competitions?tab=open';
+
+    mockSignUp.mockResolvedValueOnce({
+      data: {
+        user: {
+          id: 'user-next',
+          email: 'next@example.com',
+          email_confirmed_at: null,
+          identities: [{ id: 'id-next' }],
+        },
+      },
+      error: null,
+    });
+
+    await expect(
+      signUpAction(
+        { status: 'idle' },
+        makeFormData({
+          displayName: 'Next Player',
+          username: 'next_player',
+          email: 'next@example.com',
+          password: 'Password1!',
+          confirmPassword: 'Password1!',
+          next: nextPath,
+        })
+      )
+    ).rejects.toThrow(
+      `NEXT_REDIRECT:/verify-email?email=next%40example.com&next=${encodeURIComponent(nextPath)}`
+    );
+
+    mockVerifyOtp.mockResolvedValueOnce({
+      data: {
+        user: {
+          id: 'user-next',
+          email: 'next@example.com',
+          email_confirmed_at: '2026-12-08T12:00:00Z',
+        },
+      },
+      error: null,
+    });
+    mockProfileMaybeSingle.mockResolvedValueOnce({
+      data: { status: 'active', onboarding_completed: true, username: 'next_player' },
+    });
+
+    await expect(
+      verifyEmailOtpAction(
+        { status: 'idle' },
+        makeFormData({
+          email: 'next@example.com',
+          token: '123456',
+          next: nextPath,
+        })
+      )
+    ).rejects.toThrow(`NEXT_REDIRECT:${nextPath}`);
+  });
+
   it('redirects to /onboarding after OTP verification when onboarding is incomplete', async () => {
     mockVerifyOtp.mockResolvedValueOnce({
       data: {

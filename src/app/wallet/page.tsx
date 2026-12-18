@@ -1,12 +1,12 @@
 import { redirect } from 'next/navigation';
-import { getSupabaseServerClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 import { loadPointsWalletForCurrentUser, type PointsWalletSnapshot } from '@backend/wallet/data';
 import { loadCustodialUsdcWalletForCurrentUser } from '@backend/custodial-usdc/service';
 import { formatUSDC } from '@/lib/formatters';
-import { BASE_SEPOLIA_USDC_ADDRESS } from '@/lib/custodial-usdc';
 import { AppHeader } from '@/components/app-header';
 import { BackButton } from '@/components/back-button';
+import { CustodialUsdcActions } from './CustodialUsdcActions';
 import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -25,10 +25,7 @@ export default async function WalletPage() {
     );
   }
 
-  const supabase = await getSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login?next=/wallet');
 
   const [pointsWallet, custodialUsdc] = await Promise.all([
@@ -51,12 +48,12 @@ export default async function WalletPage() {
             </p>
           </div>
 
-          {/* 1. Custodial Inbuilt USDC Wallet (Base Sepolia ONLY — Signing Disabled Until KMS Ready) */}
+          {/* 1. In-App Base Sepolia USDC Wallet (No External Wallet Connect · Swaps Disabled) */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="section-title">Custodial USDC Account (Base Sepolia)</h2>
+              <h2 className="section-title">In-App USDC Wallet (Base Sepolia)</h2>
               <span className="text-xs text-[var(--color-text-muted)]">
-                Chain ID 84532 · Paid competitions &amp; withdrawals currently disabled
+                Chain ID 84532 · No external wallet connection required · Swaps disabled
               </span>
             </div>
 
@@ -78,7 +75,7 @@ export default async function WalletPage() {
                 </div>
                 <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                   {custodialUsdc.schemaAvailable
-                    ? 'Verified on-chain balance ready for entry or withdrawal'
+                    ? 'Recorded USDC balance. Paid entry and on-chain sends are disabled.'
                     : 'Custodial USDC ledger is not enabled yet (distinct from 0 USDC)'}
                 </p>
               </div>
@@ -108,30 +105,42 @@ export default async function WalletPage() {
               </div>
             </div>
 
-            <div className="card-glass p-4 sm:p-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-              <p className="font-semibold text-[var(--color-text-primary)]">
-                How inbuilt custodial Base Sepolia USDC deposits work (no MetaMask connection required):
-              </p>
-              <p className="mt-1.5">
-                {custodialUsdc.depositAddress ? (
-                  <>
-                    Send Base Sepolia native USDC (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>) from
-                    any external wallet to your assigned deposit address:{' '}
-                    <span className="font-mono font-semibold text-[var(--color-text-primary)]">
-                      {custodialUsdc.depositAddress}
-                    </span>
-                    . Deposits credit automatically after 12 on-chain confirmations.
-                  </>
-                ) : (
-                  <>
-                    Deposit address provisioning and automated withdrawals are currently disabled while the platform
-                    runs free-entry competitions. When enabled on Base Sepolia (Chain ID 84532), each account receives a
-                    dedicated deposit address for native USDC (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>)
-                    verified directly on-chain.
-                  </>
-                )}
-              </p>
-            </div>
+            <CustodialUsdcActions
+              schemaAvailable={custodialUsdc.schemaAvailable}
+              depositAddress={custodialUsdc.depositAddress}
+              availableBaseUnitsStr={custodialUsdc.availableBaseUnits.toString()}
+              withdrawals={custodialUsdc.withdrawals.map((w) => ({
+                id: w.id,
+                destinationAddress: w.destinationAddress,
+                amountBaseUnitsStr: w.amountBaseUnits.toString(),
+                status: w.status,
+                txHash: w.txHash,
+                failureReason: w.failureReason,
+                createdAt: w.createdAt,
+              }))}
+              transactions={custodialUsdc.transactions.map((t) => ({
+                id: t.id,
+                entryType: t.entryType,
+                direction: t.direction,
+                amountBaseUnitsStr: t.amountBaseUnits.toString(),
+                balanceAfterBaseUnitsStr: t.balanceAfterBaseUnits.toString(),
+                competitionId: t.competitionId,
+                txHash: t.txHash,
+                createdAt: t.createdAt,
+              }))}
+              prizeClaims={custodialUsdc.prizeClaims.map((c) => ({
+                id: c.id,
+                competitionId: c.competitionId,
+                competitionName: c.competitionName,
+                amountBaseUnitsStr: c.amountBaseUnits.toString(),
+                status: c.status,
+                creditStatus: c.creditStatus,
+                claimTxHash: c.claimTxHash,
+                claimedAt: c.claimedAt,
+                creditedAt: c.creditedAt,
+                creditError: c.creditError,
+              }))}
+            />
           </section>
 
           {/* 2. Performance Points Wallet */}

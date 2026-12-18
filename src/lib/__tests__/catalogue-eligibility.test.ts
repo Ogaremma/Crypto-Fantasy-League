@@ -40,10 +40,10 @@ describe('catalogue eligibility', () => {
     // Without a tier board there is no salary.
     expect(toCatalogueAsset(base).fpPrice).toBeNull();
     const board = buildTierBoard([base], base.observedAt);
-    const asset = toCatalogueAsset(base, undefined, board);
-    expect(asset.tier).toBe(1);
-    expect(asset.gameRank).toBe(1);
-    expect(asset.fpPrice).toBe(125);
+    const annotated = toCatalogueAsset(base, undefined, board);
+    expect(annotated.tier).toBe(1);
+    expect(annotated.gameRank).toBe(1);
+    expect(annotated.fpPrice).toBe(125);
   });
 
   it('ranks tiers among eligible coins only, skipping stablecoins', () => {

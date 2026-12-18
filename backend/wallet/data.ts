@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { getSupabaseServerClient } from '@backend/supabase/server';
+import { getCurrentUser } from '@backend/auth/guards';
 import { isSupabaseConfigured } from '@/lib/config';
 
 export type PointsWalletSnapshot = {
@@ -32,11 +33,11 @@ export async function loadPointsWalletForCurrentUser(): Promise<PointsWalletSnap
   if (!isSupabaseConfigured()) {
     return { configured: false, userId: null, balance: 0, earned: 0, lost: 0, entries: [], error: 'Supabase is not configured.' };
   }
-  const supabase = await getSupabaseServerClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) {
+  const user = await getCurrentUser();
+  if (!user) {
     return { configured: true, userId: null, balance: 0, earned: 0, lost: 0, entries: [], error: 'Authentication required.' };
   }
+  const supabase = await getSupabaseServerClient();
 
   const [{ data: wallet, error: walletErr }, { data: ledger, error: ledgerErr }] = await Promise.all([
     supabase.from('points_wallets' as any).select('balance,updated_at').eq('user_id', user.id).maybeSingle(),

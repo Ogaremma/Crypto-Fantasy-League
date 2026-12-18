@@ -422,7 +422,7 @@ export function OnboardingTour() {
               </p>
             ) : squadMeta.count === 0 ? (
               <p className="text-[var(--color-warning)]">
-                No assets selected yet. Pick at least one eligible coin and a starting captain, then click Save Squad.
+                No assets selected yet. Pick five eligible coins, one per tier, within 500 points and choose a 2× captain, then click Save Team.
               </p>
             ) : (
               <div className="flex items-center justify-between gap-2">

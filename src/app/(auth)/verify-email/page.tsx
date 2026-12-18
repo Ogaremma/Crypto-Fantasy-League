@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default async function VerifyEmailPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string }>;
+  searchParams: Promise<{ email?: string; next?: string }>;
 }) {
   const sp = await searchParams;
   return (
@@ -18,7 +18,7 @@ export default async function VerifyEmailPage({
       title="Verify your email"
       subtitle="We sent a 6-digit verification code to your email address. Enter it below to confirm your account."
     >
-      <VerifyEmailForm email={sp.email} />
+      <VerifyEmailForm email={sp.email} nextPath={sp.next} />
     </AuthShell>
   );
 }

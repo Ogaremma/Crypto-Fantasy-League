@@ -1,5 +1,17 @@
-import { createPublicClient, decodeEventLog, http, isAddress } from 'viem';
-import { baseSepolia } from 'viem/chains';
+import { createPublicClient, decodeEventLog, defineChain, http, isAddress } from 'viem';
+
+const baseSepoliaChain = defineChain({
+  id: 84532,
+  name: 'Base Sepolia',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: {
+    default: { http: ['https://sepolia.base.org'] },
+  },
+  blockExplorers: {
+    default: { name: 'BaseScan', url: 'https://sepolia.basescan.org' },
+  },
+  testnet: true,
+});
 
 const USDC_TRANSFER_ABI = [
   {
@@ -15,6 +27,7 @@ const USDC_TRANSFER_ABI = [
 ] as const;
 
 export const BASE_SEPOLIA_CHAIN_ID = 84532 as const;
+export const DEPLOYED_BASE_SEPOLIA_ESCROW = '0x1b4B825394FD6C09fbaf5d9282Fca86bD9fBC923' as const;
 export const BASE_SEPOLIA_USDC_ADDRESS = '0x036CbD53842c5426634e7929541eC2318f3dCF7e' as const;
 export const USDC_DECIMALS = 6 as const;
 export const MIN_DEPOSIT_CONFIRMATIONS = 12 as const;
@@ -134,6 +147,16 @@ export function verifyBaseSepoliaUsdcDepositEvent(
   if (input.toAddress.toLowerCase() !== input.expectedDepositAddress.toLowerCase()) {
     return { valid: false, reason: 'Transfer recipient does not match assigned user deposit address.', replayKey };
   }
+  // Prize claims and refunds have their own ledger journals. Keep the deployed
+  // address excluded even when a different escrow is configured for local tests.
+  const escrowSenders = [
+    DEPLOYED_BASE_SEPOLIA_ESCROW,
+    process.env.COMPETITION_ESCROW_ADDRESS,
+    process.env.NEXT_PUBLIC_COMPETITION_ESCROW_ADDRESS,
+  ];
+  if (escrowSenders.some(address => address?.trim().toLowerCase() === input.fromAddress.toLowerCase())) {
+    return { valid: false, reason: 'Escrow transfers require separate prize or refund reconciliation.', replayKey };
+  }
   if (input.amountBaseUnits <= 0n) {
     return { valid: false, reason: 'Deposit amount must be greater than zero.', replayKey };
   }
@@ -202,23 +225,32 @@ export function reconcileTreasurySolvency(input: {
 export async function fetchVerifiedBaseSepoliaUsdcTransfers(
   txHash: `0x${string}`,
   expectedRecipient: `0x${string}`,
-  rpcUrl: string = process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org'
+  rpcUrl: string = process.env.BASE_SEPOLIA_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org'
 ): Promise<DepositVerificationInput[]> {
   const client = createPublicClient({
-    chain: baseSepolia,
+    chain: baseSepoliaChain,
     transport: http(rpcUrl),
   });
+
+  const chainId = await client.getChainId();
+  if (chainId !== BASE_SEPOLIA_CHAIN_ID) {
+    throw new Error(`RPC chainId mismatch: expected Base Sepolia (${BASE_SEPOLIA_CHAIN_ID}), got ${chainId}.`);
+  }
 
   const [receipt, latestBlock] = await Promise.all([
     client.getTransactionReceipt({ hash: txHash }),
     client.getBlockNumber(),
   ]);
+  if (receipt.transactionHash.toLowerCase() !== txHash.toLowerCase()) throw new Error('USDC receipt hash mismatch.');
 
   const confirmations = latestBlock >= receipt.blockNumber ? Number(latestBlock - receipt.blockNumber + 1n) : 0;
   const matched: DepositVerificationInput[] = [];
 
   for (const log of receipt.logs) {
     if (log.address.toLowerCase() !== BASE_SEPOLIA_USDC_ADDRESS.toLowerCase()) continue;
+    if (log.removed || log.blockHash !== receipt.blockHash || log.transactionHash !== receipt.transactionHash) {
+      throw new Error('USDC log and receipt disagree. Retry after finality.');
+    }
     try {
       const decoded = decodeEventLog({
         abi: USDC_TRANSFER_ABI,
