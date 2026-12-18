@@ -6,7 +6,21 @@ import { requireAdminProfile } from '@backend/auth/guards';
 import { authorizeFinancialAdmin } from '@/lib/admin-auth';
 import type { AppRole } from '@shared/auth/roles';
 import { getSupabaseServiceClient } from '@backend/supabase/server';
-import { createAdminChainTxIntent, requeueRetryableAdminTxIntent } from '@backend/signing/control-plane';
+import {
+  createAdminChainTxIntent,
+  requeueRetryableAdminTxIntent,
+  type ControlPlaneResult,
+  type CreateAdminTxIntentInput,
+} from '@backend/signing/control-plane';
+import { enqueueTreasuryWithdrawalIntent } from '@backend/signing/withdrawal-bridge';
+
+async function dispatchAdminTxIntent(input: CreateAdminTxIntentInput): Promise<ControlPlaneResult> {
+  if (process.env.HOSTED_ESCROW_ADMIN_CONTROL_PLANE_ENABLED === 'true') {
+    const { createHostedAdminEscrowIntent } = await import('@backend/signing/hosted-admin');
+    return createHostedAdminEscrowIntent(input);
+  }
+  return createAdminChainTxIntent(input);
+}
 import { prepareEscrowSettlementForCompetition } from '@backend/escrow/service';
 
 function path(message: string, tone: 'success' | 'error' = 'success'): string {
@@ -66,7 +80,7 @@ export async function createEscrowCompetitionIntentAction(formData: FormData): P
   const isFlexible = maxStakeDecimal > minStakeDecimal && minStakeDecimal > 0n;
   const minStake = isFlexible ? minStakeDecimal : entryFee;
   const maxStake = isFlexible ? maxStakeDecimal : entryFee;
-  const res = await createAdminChainTxIntent({
+  const res = await dispatchAdminTxIntent({
     kind: 'escrow_create_competition',
     requestedBy: { userId: profile.id, role: profile.role as any },
     competitionId,
@@ -100,7 +114,7 @@ export async function createFundPrizePoolIntentAction(formData: FormData): Promi
   const c: any = comp;
   if (!c?.escrow_competition_id) redirect(path('Link competition to escrow before funding.', 'error'));
   if (c.status === 'settled' || c.status === 'cancelled') redirect(path(`Cannot fund a ${c.status} competition.`, 'error'));
-  const res = await createAdminChainTxIntent({
+  const res = await dispatchAdminTxIntent({
     kind: 'escrow_fund_prize_pool',
     requestedBy: { userId: profile.id, role: profile.role as any },
     competitionId,
@@ -138,7 +152,7 @@ export async function createSettleCompetitionIntentAction(formData: FormData): P
   if (!escrowCompetitionId) redirect(path('Escrow competition id missing.', 'error'));
   // freeze/validate plan deterministically
   if (plan.winners.length !== plan.amounts.length || plan.winners.length === 0) redirect(path('Settlement plan invalid.', 'error'));
-  const res = await createAdminChainTxIntent({
+  const res = await dispatchAdminTxIntent({
     kind: 'escrow_settle_competition',
     requestedBy: { userId: profile.id, role: profile.role as any },
     competitionId,
@@ -168,7 +182,7 @@ export async function createCancelCompetitionIntentAction(formData: FormData): P
   const c: any = comp;
   if (!c?.escrow_competition_id) redirect(path('Competition not linked to escrow; no on-chain cancel intent needed.', 'error'));
   if (c.is_settled || c.status === 'settled') redirect(path('Settled competitions cannot be cancelled.', 'error'));
-  const res = await createAdminChainTxIntent({
+  const res = await dispatchAdminTxIntent({
     kind: 'escrow_cancel_competition',
     requestedBy: { userId: profile.id, role: profile.role as any },
     competitionId,
@@ -192,7 +206,7 @@ export async function createClaimPlatformFeeIntentAction(formData: FormData): Pr
   const c: any = comp;
   if (!c?.escrow_competition_id) redirect(path('Competition must be linked to escrow.', 'error'));
   if (c.status !== 'settled') redirect(path('Platform fee can only be claimed after verified settlement.', 'error'));
-  const res = await createAdminChainTxIntent({
+  const res = await dispatchAdminTxIntent({
     kind: 'escrow_claim_platform_fee',
     requestedBy: { userId: profile.id, role: profile.role as any },
     competitionId,
@@ -225,4 +239,30 @@ export async function requeueRetryableTxIntentAction(formData: FormData): Promis
   });
   revalidatePath('/admin/tx-intents');
   redirect(txPath(`Retryable intent requeued (status: ${res.intent.status}). No tx broadcast by app; worker will reprocess.`));
+}
+
+export async function enqueueWithdrawalIntentAction(formData: FormData): Promise<void> {
+  const { profile } = await requireAdminProfile();
+  const fin = authorizeFinancialAdmin({ actorRole: profile.role as AppRole });
+  if (!fin.allowed) redirect(txPath(fin.reason ?? 'Not authorized.', 'error'));
+  const withdrawalId = s(formData, 'withdrawalId');
+  if (!isUuid(withdrawalId)) redirect(txPath('Invalid withdrawal id.', 'error'));
+  const res = await enqueueTreasuryWithdrawalIntent({
+    withdrawalId,
+    actorUserId: profile.id,
+    actorRole: profile.role === 'super_admin' ? 'super_admin' : 'admin',
+  });
+  if (!res.ok || !res.intent) {
+    redirect(txPath(`Withdrawal intent not queued: ${res.error ?? 'unknown error'}`, 'error'));
+  }
+  await audit(
+    profile.id,
+    profile.role as AppRole,
+    res.created ? 'tx_intent.withdrawal_enqueued' : 'tx_intent.withdrawal_duplicate',
+    res.intent.id,
+    { withdrawalId, intentId: res.intent.id, status: res.intent.status, created: !!res.created }
+  );
+  revalidatePath('/admin/financials');
+  revalidatePath('/admin/tx-intents');
+  redirect(txPath(res.created ? 'Withdrawal intent queued for isolated treasury signer. No transaction has been broadcast yet.' : 'Existing withdrawal intent reused.'));
 }

@@ -314,3 +314,95 @@ export async function turnkeySignRawPayload(input: {
     activityId: out?.activity?.id ?? null,
   };
 }
+
+export type TurnkeyAuthenticatorTransport =
+  | 'AUTHENTICATOR_TRANSPORT_BLE'
+  | 'AUTHENTICATOR_TRANSPORT_INTERNAL'
+  | 'AUTHENTICATOR_TRANSPORT_NFC'
+  | 'AUTHENTICATOR_TRANSPORT_USB'
+  | 'AUTHENTICATOR_TRANSPORT_HYBRID';
+
+export type TurnkeyAttestation = {
+  credentialId: string;
+  clientDataJson: string;
+  attestationObject: string;
+  transports: TurnkeyAuthenticatorTransport[];
+};
+
+export async function turnkeyListUsers(input: {
+  cfg: TurnkeyConfig;
+  organizationId: string;
+}): Promise<Array<{ userId: string; userName: string }>> {
+  const out = await turnkeyPost<any>(input.cfg, '/public/v1/query/list_users', {
+    organizationId: input.organizationId,
+  });
+  const users = Array.isArray(out?.users) ? out.users : [];
+  return users
+    .map((u: any) => ({ userId: String(u?.userId || ''), userName: String(u?.userName || '') }))
+    .filter((u: { userId: string }) => Boolean(u.userId));
+}
+
+export async function turnkeyCreateAuthenticators(input: {
+  cfg: TurnkeyConfig;
+  organizationId: string;
+  turnkeyUserId: string;
+  authenticatorName: string;
+  challenge: string;
+  attestation: TurnkeyAttestation;
+}): Promise<{ authenticatorId: string; activityId: string | null }> {
+  const body = {
+    type: 'ACTIVITY_TYPE_CREATE_AUTHENTICATORS_V2',
+    timestampMs: String(Date.now()),
+    organizationId: input.organizationId,
+    parameters: {
+      userId: input.turnkeyUserId,
+      authenticators: [
+        {
+          authenticatorName: input.authenticatorName,
+          challenge: input.challenge,
+          attestation: {
+            credentialId: input.attestation.credentialId,
+            clientDataJson: input.attestation.clientDataJson,
+            attestationObject: input.attestation.attestationObject,
+            transports: input.attestation.transports,
+          },
+        },
+      ],
+    },
+  };
+  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/create_authenticators', body);
+  const result = out?.activity?.result?.createAuthenticatorsResult ?? out?.result?.createAuthenticatorsResult;
+  const ids = Array.isArray(result?.authenticatorIds) ? result.authenticatorIds.map((v: unknown) => String(v)).filter(Boolean) : [];
+  if (ids.length === 0) {
+    throw new Error('Turnkey create_authenticators returned no authenticator ID.');
+  }
+  return { authenticatorId: ids[0], activityId: out?.activity?.id ? String(out.activity.id) : null };
+}
+
+export async function turnkeySignTransaction(input: {
+  cfg: TurnkeyConfig;
+  organizationId?: string;
+  signWith: string;
+  unsignedTransactionHex: `0x${string}`;
+}): Promise<{ signedTransaction: `0x${string}`; activityId: string | null }> {
+  assertTurnkeyNeverForBroadcastService();
+  const orgId = input.organizationId ?? input.cfg.organizationId;
+  const body = {
+    type: 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2',
+    timestampMs: String(Date.now()),
+    organizationId: orgId,
+    parameters: {
+      type: 'TRANSACTION_TYPE_ETHEREUM',
+      signWith: input.signWith,
+      unsignedTransaction: input.unsignedTransactionHex.replace(/^0x/i, ''),
+    },
+  };
+  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/sign_transaction', body);
+  const activity = out?.activity;
+  const raw = activity?.result?.signTransactionResult?.signedTransaction ?? out?.result?.signTransactionResult?.signedTransaction;
+  if ((activity?.status && activity.status !== 'ACTIVITY_STATUS_COMPLETED') || typeof raw !== 'string' || !/^(?:0x)?[0-9a-fA-F]+$/.test(raw)) {
+    throw new Error('Turnkey sign_transaction returned incomplete signature.');
+  }
+  const signedTransaction = (raw.startsWith('0x') ? raw : `0x${raw}`) as `0x${string}`;
+  return { signedTransaction, activityId: activity?.id ? String(activity.id) : null };
+}

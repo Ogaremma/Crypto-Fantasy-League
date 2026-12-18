@@ -1087,6 +1087,34 @@ export async function verifyAndRecordEscrowLifecycleTx(
         };
       }
       if (claimedAmount > allocatedAmount) {
+        // CompetitionEscrow.claimPrize() pays the winner's cumulative claimablePrizes balance.
+        // Delegate to aggregate reconciliation only when multiple claimable DB rows sum exactly to claimedAmount.
+        const { data: openClaims } = await (service.from('competition_prize_claims' as any) as any)
+          .select('competition_id, amount_base_units, status, credit_status, claim_tx_hash')
+          .eq('user_id', claimUserId)
+          .eq('winner_address', winnerAddr)
+          .eq('status', 'claimable');
+        const rows = Array.isArray(openClaims)
+          ? (openClaims as Array<{ competition_id: string; amount_base_units: string | number }>)
+          : [];
+        const aggregateSum = rows.reduce((sum, r) => sum + safeParseBigInt(r.amount_base_units), 0n);
+        if (rows.length > 1 && aggregateSum === claimedAmount) {
+          const agg = await verifyAndRecordAggregatePrizeClaim(
+            {
+              competitionIds: rows.map((r) => String(r.competition_id)),
+              txHash,
+              actorUserId: input.actorUserId,
+            },
+            {
+              ...deps,
+              getEscrowAddress: () => escrowAddress,
+              verifyTx: async () => receipt,
+              serviceClient: service,
+            }
+          );
+          if (!agg.ok) return agg;
+          return { ok: true, eventName: matched.eventName, confirmations: receipt.confirmations };
+        }
         return {
           ok: false,
           error: `On-chain PrizeClaimed amount (${claimedAmount}) exceeds allocated competition prize (${allocatedAmount}).`,
@@ -1279,5 +1307,115 @@ export async function verifyAndRecordEscrowLifecycleTx(
     return { ok: true, eventName: matched.eventName, confirmations: receipt.confirmations };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Unable to verify escrow lifecycle transaction.' };
+  }
+}
+
+/**
+ * Verifies a confirmed Base Sepolia cumulative `PrizeClaimed` transaction spanning one or more
+ * settled competitions whose uncredited allocations sum EXACTLY to the on-chain event amount.
+ * Preserves per-competition ledger journals and leaves the 5% fee / 95% payout split unchanged.
+ */
+export async function verifyAndRecordAggregatePrizeClaim(
+  input: {
+    competitionIds: string[];
+    txHash: string;
+    actorUserId: string;
+  },
+  deps?: EscrowVerificationDeps
+): Promise<
+  | { ok: true; competitionIds: string[]; totalBaseUnits: bigint; confirmations: number; status: string }
+  | { ok: false; error: string }
+> {
+  try {
+    const escrowAddress = resolveEscrowOrFail(deps);
+    const txHash = assertValidTxHash(input.txHash);
+    const uniqueCompIds = [...new Set(input.competitionIds.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueCompIds.length === 0) {
+      return { ok: false, error: 'At least one competition ID is required for aggregate prize claim verification.' };
+    }
+
+    const receipt = await requireConfirmedEscrowReceipt(escrowAddress, txHash, deps);
+    const prizeEvents = receipt.events.filter((e) => e.eventName === 'PrizeClaimed');
+    if (prizeEvents.length !== 1) {
+      return {
+        ok: false,
+        error: `Expected exactly 1 PrizeClaimed event from ${escrowAddress} in ${txHash}, found ${prizeEvents.length}.`,
+      };
+    }
+
+    const ev = prizeEvents[0];
+    const winnerRaw = String(ev.args.winner ?? '');
+    const claimedAmount = BigInt(ev.args.amount as bigint | number | string);
+    if (!isAddress(winnerRaw) || claimedAmount <= 0n) {
+      return { ok: false, error: 'Decoded PrizeClaimed event has invalid winner or amount.' };
+    }
+    const winnerAddr = winnerRaw.toLowerCase();
+    const service = deps?.serviceClient ?? getSupabaseServiceClient();
+
+    const claimUserId = await resolveWalletUserIdByAddress(service, winnerAddr);
+    if (!claimUserId) {
+      return {
+        ok: false,
+        error: `No custodial wallet account is linked to verified winner ${winnerAddr}; refusing to credit an unknown recipient.`,
+      };
+    }
+
+    const { data: rpcRes, error: rpcErr } = await (service.rpc as any)(
+      'verify_and_credit_aggregate_competition_prizes',
+      {
+        p_competition_ids: uniqueCompIds,
+        p_winner_address: winnerAddr,
+        p_user_id: claimUserId,
+        p_claimed_amount_base_units: claimedAmount.toString(),
+        p_tx_hash: txHash,
+        p_log_index: ev.logIndex,
+      }
+    );
+    if (rpcErr || !rpcRes) {
+      return {
+        ok: false,
+        error: `Aggregate prize claim credit failed: ${rpcErr?.message ?? 'missing RPC result'}`,
+      };
+    }
+
+    const primaryCompId = uniqueCompIds[0];
+    const { error: txErr } = await (service.from('escrow_transactions' as any) as any).upsert(
+      {
+        competition_id: primaryCompId,
+        user_id: input.actorUserId,
+        tx_type: 'prize_claim',
+        chain_id: BASE_SEPOLIA_CHAIN_ID,
+        contract_address: escrowAddress.toLowerCase(),
+        tx_hash: txHash,
+        status: 'confirmed',
+        block_number: receipt.blockNumber ? Number(receipt.blockNumber) : null,
+        confirmations: receipt.confirmations,
+        idempotency_key: `escrow_prize_claim_agg:${BASE_SEPOLIA_CHAIN_ID}:${txHash}:${ev.logIndex}`,
+        payload: {
+          eventName: 'PrizeClaimed',
+          winner: winnerAddr,
+          amountBaseUnits: claimedAmount.toString(),
+          competitionIds: uniqueCompIds,
+          logIndex: ev.logIndex,
+          creditStatus: (rpcRes as { status?: string }).status ?? 'credited',
+          journalEntryIds: (rpcRes as { journalEntryIds?: string[] }).journalEntryIds ?? [],
+        },
+        confirmed_at: new Date().toISOString(),
+      },
+      { onConflict: 'tx_hash', ignoreDuplicates: true }
+    );
+    if (txErr) {
+      return { ok: false, error: 'Credited aggregate prizes but failed to persist escrow receipt. Retry reconciliation.' };
+    }
+
+    return {
+      ok: true,
+      competitionIds: uniqueCompIds,
+      totalBaseUnits: claimedAmount,
+      confirmations: receipt.confirmations,
+      status: String((rpcRes as { status?: string }).status ?? 'credited'),
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unable to verify aggregate prize claim.' };
   }
 }

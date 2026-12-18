@@ -81,9 +81,15 @@ export async function POST(request: Request) {
 
   try {
     const escrowAddress = getConfiguredEscrowAddress();
+    const treasuryRaw = process.env.TREASURY_ADDRESS?.trim();
+    const extraTreasuryAddresses: `0x${string}`[] = [];
+    if (escrowAddress) extraTreasuryAddresses.push(escrowAddress);
+    if (treasuryRaw && /^0x[a-fA-F0-9]{40}$/.test(treasuryRaw)) {
+      extraTreasuryAddresses.push(treasuryRaw as `0x${string}`);
+    }
     const summary = await runBaseSepoliaDepositWatcherCycle({
       dryRun,
-      extraTreasuryAddresses: escrowAddress ? [escrowAddress] : undefined,
+      extraTreasuryAddresses: extraTreasuryAddresses.length > 0 ? extraTreasuryAddresses : undefined,
     });
     const serialized = serializeWatcherCycleSummary(summary);
     const httpStatus = summary.status === 'ok' ? 200 : 503;

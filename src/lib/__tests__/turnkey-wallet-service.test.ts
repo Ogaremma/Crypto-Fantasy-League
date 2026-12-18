@@ -45,6 +45,7 @@ function createFakeService(opts?: {
   initialWallet?: WalletRow | null;
   initialDeposit?: DepositRow | null;
   assignRpcOverride?: (_args: any) => { data: any; error: any };
+  claimRpcOverride?: (_args: any) => { data: any; error: any };
 }) {
   let wallet: WalletRow | null = opts?.initialWallet ? { ...opts.initialWallet } : null;
   let deposit: DepositRow | null = opts?.initialDeposit ? { ...opts.initialDeposit } : null;
@@ -106,6 +107,20 @@ function createFakeService(opts?: {
     },
     rpc: async (fn: string, args: any) => {
       rpcCalls.push({ fn, args });
+      if (fn === 'claim_turnkey_wallet_provisioning') {
+        if (opts?.claimRpcOverride) return opts.claimRpcOverride(args);
+        if (wallet?.provisioning_lease_id) return { data: { outcome: 'in_progress' }, error: null };
+        if (deposit && deposit.user_id === args.p_user_id) return { data: { outcome: 'reconcile', reason: 'existing_deposit_address' }, error: null };
+        wallet = {
+          ...(wallet ?? { id: 'wallet-row-1', user_id: args.p_user_id }),
+          provider: 'turnkey',
+          chain_id: 84532,
+          status: 'pending',
+          provisioning_state: 'pending',
+          provisioning_lease_id: 'lease-1',
+        };
+        return { data: { outcome: 'claimed', leaseId: 'lease-1' }, error: null };
+      }
       if (fn === 'assign_user_deposit_address') {
         if (opts?.assignRpcOverride) return opts.assignRpcOverride(args);
         if (deposit && deposit.user_id === args.p_user_id) {
@@ -236,6 +251,10 @@ describe('Turnkey wallet provisioning service and deposit binding', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fake.rpcCalls).toEqual([
       {
+        fn: 'claim_turnkey_wallet_provisioning',
+        args: { p_user_id: userId, p_lease_seconds: 60 },
+      },
+      {
         fn: 'assign_user_deposit_address',
         args: {
           p_user_id: userId,
@@ -362,5 +381,19 @@ describe('Turnkey wallet provisioning service and deposit binding', () => {
     expect(assertTestnetOnlyMock).toHaveBeenCalledTimes(1);
     expect(res.ok).toBe(false);
     expect(getSupabaseServiceClientMock).not.toHaveBeenCalled();
+  });
+
+  test('blocks concurrent Turnkey provisioning when DB lease returns in_progress', async () => {
+    const fake = createFakeService({
+      claimRpcOverride: () => ({ data: { outcome: 'in_progress' }, error: null }),
+    });
+    getSupabaseServiceClientMock.mockReturnValue(fake.service);
+    const fetchMock = mockTurnkeySuccess();
+
+    const res = await provisionInAppWalletForUser(userId);
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe('integration_pending');
+    expect(res.address).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

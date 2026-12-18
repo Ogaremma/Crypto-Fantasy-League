@@ -11,6 +11,7 @@ export type WalletOperation =
   | ({ kind: 'approveEntry' | 'enter' } & Stake)
   | { kind: 'approveFunding' | 'fund'; competitionId: bigint; amount: bigint }
   | { kind: 'claim'; competitionId: bigint; allocation: bigint; claimable: bigint }
+  | { kind: 'claimAggregate'; competitionIds: bigint[]; allocations: bigint[]; claimable: bigint }
   | { kind: 'refund'; competitionId: bigint; amount: bigint }
   | { kind: 'withdraw'; destination: Address; amount: bigint };
 
@@ -31,10 +32,10 @@ function address(value: Address) {
 }
 
 function walletCall(op: WalletOperation, wallet: Address): { to: Address; data: Hex } {
-  if (op.kind !== 'withdraw' && (typeof op.competitionId !== 'bigint' || op.competitionId <= 0n || op.competitionId > maxUint256)) {
+  if (op.kind !== 'withdraw' && op.kind !== 'claimAggregate' && (typeof op.competitionId !== 'bigint' || op.competitionId <= 0n || op.competitionId > maxUint256)) {
     throw new Error('Missing escrow competition.');
   }
-  if (op.kind !== 'claim' && (typeof op.amount !== 'bigint' || op.amount <= 0n || op.amount > 1_000_000_000n)) {
+  if (op.kind !== 'claim' && op.kind !== 'claimAggregate' && (typeof op.amount !== 'bigint' || op.amount <= 0n || op.amount > 1_000_000_000n)) {
     throw new Error('USDC amount outside pilot limits.');
   }
   if ((op.kind === 'approveEntry' || op.kind === 'enter') && (typeof op.squadId !== 'string' ||
@@ -54,6 +55,30 @@ function walletCall(op: WalletOperation, wallet: Address): { to: Address; data: 
         throw new Error('Reconcile aggregate claimable prizes before claiming.');
       }
       return { to: escrow, data: encodeFunctionData({ abi: COMPETITION_ESCROW_ABI, functionName: 'claimPrize' }) };
+    case 'claimAggregate': {
+      if (!Array.isArray(op.competitionIds) || !Array.isArray(op.allocations) ||
+          op.competitionIds.length === 0 || op.competitionIds.length !== op.allocations.length) {
+        throw new Error('Aggregate claim requires matching non-empty competitions and allocations.');
+      }
+      const seen = new Set<string>();
+      let sum = 0n;
+      for (let i = 0; i < op.competitionIds.length; i++) {
+        const cid = op.competitionIds[i];
+        const amt = op.allocations[i];
+        if (typeof cid !== 'bigint' || cid <= 0n || cid > maxUint256 || seen.has(cid.toString())) {
+          throw new Error('Invalid or duplicate competition in aggregate claim.');
+        }
+        if (typeof amt !== 'bigint' || amt <= 0n || amt > maxUint256) {
+          throw new Error('Invalid allocation amount in aggregate claim.');
+        }
+        seen.add(cid.toString());
+        sum += amt;
+      }
+      if (typeof op.claimable !== 'bigint' || sum !== op.claimable) {
+        throw new Error('Aggregate prize allocations do not equal on-chain claimable balance.');
+      }
+      return { to: escrow, data: encodeFunctionData({ abi: COMPETITION_ESCROW_ABI, functionName: 'claimPrize' }) };
+    }
     case 'refund':
       return { to: escrow, data: encodeFunctionData({ abi: COMPETITION_ESCROW_ABI, functionName: 'claimRefund', args: [op.competitionId] }) };
     case 'withdraw': {
@@ -82,9 +107,17 @@ export function prepareWalletApproval(input: ApprovalRequest) {
   const op = input.operation;
   const digest = keccak256(stringToHex(JSON.stringify([
     'cfl/wallet-review/v1', wallet, unsigned, op.kind,
-    op.kind === 'withdraw' ? null : op.competitionId.toString(),
-    op.kind === 'approveEntry' || op.kind === 'enter' ? op.squadId.toLowerCase() : null,
-    (op.kind === 'claim' ? op.allocation : op.amount).toString(),
+    op.kind === 'withdraw'
+      ? null
+      : op.kind === 'claimAggregate'
+        ? op.competitionIds.map((c) => c.toString())
+        : op.competitionId.toString(),
+    op.kind === 'approveEntry' || op.kind === 'enter'
+      ? op.squadId.toLowerCase()
+      : op.kind === 'claimAggregate'
+        ? op.allocations.map((a) => a.toString())
+        : null,
+    (op.kind === 'claim' ? op.allocation : op.kind === 'claimAggregate' ? op.claimable : op.amount).toString(),
   ])));
   return { wallet, tx, unsigned, digest };
 }

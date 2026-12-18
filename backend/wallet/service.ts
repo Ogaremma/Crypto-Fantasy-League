@@ -263,16 +263,94 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
         };
       }
 
-      // Mark pending before remote call (best-effort idempotency marker). Reuse existing row.
-      const { error: pendingErr } = await (service.from('wallet_accounts') as any).upsert({
-        user_id: userId,
-        provider: 'turnkey',
-        chain_id: BASE_SEPOLIA_CHAIN_ID,
-        status: 'pending',
-      }, { onConflict: 'user_id' });
-      if (pendingErr) {
-        return { ok: false, status: 'error', wallet: existing, address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
-          message: 'Unable to persist pending wallet state before Turnkey provisioning.' };
+      // Acquire an atomic DB provisioning lease when migration 20261218000013 is applied
+      // so concurrent requests cannot create duplicate Turnkey sub-organizations.
+      let usedLeaseRpc = false;
+      const claimRes = await (service.rpc as any)('claim_turnkey_wallet_provisioning', {
+        p_user_id: userId,
+        p_lease_seconds: 60,
+      });
+      if (!claimRes.error && claimRes.data && typeof claimRes.data === 'object') {
+        usedLeaseRpc = true;
+        const outcome = String((claimRes.data as { outcome?: string }).outcome || '');
+        if (outcome === 'ready') {
+          const existingReady = await readWallet(userId);
+          if (existingReady?.address) {
+            await checkBinding(existingReady, existingReady.address);
+            return {
+              ok: true,
+              status: 'ready',
+              wallet: existingReady,
+              address: existingReady.address,
+              chainId: BASE_SEPOLIA_CHAIN_ID,
+              provider: 'turnkey',
+              message: 'Existing in-app Base Sepolia wallet ready.',
+            };
+          }
+        }
+        if (outcome === 'disabled') {
+          throw new Error('Wallet unavailable');
+        }
+        if (outcome === 'in_progress') {
+          return {
+            ok: false,
+            status: 'integration_pending',
+            wallet: await readWallet(userId),
+            address: null,
+            chainId: BASE_SEPOLIA_CHAIN_ID,
+            provider: providerState.provider,
+            message: 'Turnkey wallet provisioning is already in progress; retry shortly.',
+          };
+        }
+        if (outcome === 'reconcile') {
+          return {
+            ok: false,
+            status: 'integration_pending',
+            wallet: await readWallet(userId),
+            address: null,
+            chainId: BASE_SEPOLIA_CHAIN_ID,
+            provider: providerState.provider,
+            message: 'Turnkey wallet provisioning requires reconciliation; no duplicate sub-organization was created.',
+          };
+        }
+        if (outcome !== 'claimed') {
+          return {
+            ok: false,
+            status: 'error',
+            wallet: existing,
+            address: null,
+            chainId: BASE_SEPOLIA_CHAIN_ID,
+            provider: providerState.provider,
+            message: 'Unable to claim Turnkey wallet provisioning lock.',
+          };
+        }
+      } else if (
+        claimRes.error &&
+        !/Could not find the function|does not exist|42883/i.test(String(claimRes.error.message || claimRes.error.code || ''))
+      ) {
+        return {
+          ok: false,
+          status: 'error',
+          wallet: existing,
+          address: null,
+          chainId: BASE_SEPOLIA_CHAIN_ID,
+          provider: providerState.provider,
+          message: 'Unable to claim Turnkey wallet provisioning lock.',
+        };
+      }
+
+      if (!usedLeaseRpc) {
+        // Fallback path when migration 20261218000013 is not yet applied.
+        const { error: pendingErr } = await (service.from('wallet_accounts') as any).upsert({
+          user_id: userId,
+          provider: 'turnkey',
+          chain_id: BASE_SEPOLIA_CHAIN_ID,
+          status: 'pending',
+        }, { onConflict: 'user_id' });
+        if (pendingErr) {
+          return { ok: false, status: 'error', wallet: existing, address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
+            message: 'Unable to persist pending wallet state before Turnkey provisioning.' };
+        }
       }
 
       let provision;
@@ -289,7 +367,10 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
           rootQuorumThreshold: 1,
         });
       } catch {
-        await (service.from('wallet_accounts') as any).update({ status: 'failed', last_error: 'turnkey_provisioning_failed' }).eq('user_id', userId);
+        const failPatch: Record<string, unknown> = usedLeaseRpc
+          ? { status: 'failed', last_error: 'turnkey_provisioning_failed', provisioning_lease_id: null, provisioning_lease_expires_at: null }
+          : { status: 'failed', last_error: 'turnkey_provisioning_failed' };
+        await (service.from('wallet_accounts') as any).update(failPatch).eq('user_id', userId);
         return { ok: false, status: 'error', wallet: await readWallet(userId), address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
           message: 'Turnkey wallet provisioning failed. No address was assigned.' };
       }
@@ -321,10 +402,10 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
         p_derivation_ref: provision.walletId,
       });
       if (assignErr || typeof assignedAddr !== 'string' || assignedAddr.toLowerCase() !== provision.address.toLowerCase()) {
-        await (service.from('wallet_accounts') as any).update({
-          status: 'pending',
-          last_error: 'turnkey_deposit_binding_failed',
-        }).eq('user_id', userId);
+        const bindFailPatch: Record<string, unknown> = usedLeaseRpc
+          ? { status: 'pending', last_error: 'turnkey_deposit_binding_failed', provisioning_lease_id: null, provisioning_lease_expires_at: null }
+          : { status: 'pending', last_error: 'turnkey_deposit_binding_failed' };
+        await (service.from('wallet_accounts') as any).update(bindFailPatch).eq('user_id', userId);
         return {
           ok: false,
           status: 'error',
@@ -336,15 +417,21 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
         };
       }
 
-      // Best-effort extended metadata (columns added by migration 20261214000012).
+      // Best-effort extended metadata (columns added by migrations 20261214000012 / 20261218000013).
       try {
-        await (service.from('wallet_accounts') as any).update({
+        const extended: Record<string, unknown> = {
           provider_wallet_account_id: provision.walletAccountId || null,
           provider_sub_org_id: provision.subOrganizationId,
           provisioning_state: 'provisioned',
           provisioned_at: new Date().toISOString(),
           last_error: null,
-        }).eq('user_id', userId);
+        };
+        if (usedLeaseRpc) {
+          extended.provider_root_user_id = provision.rootUserIds?.[0] ?? null;
+          extended.provisioning_lease_id = null;
+          extended.provisioning_lease_expires_at = null;
+        }
+        await (service.from('wallet_accounts') as any).update(extended).eq('user_id', userId);
       } catch {}
 
       const refreshed = await readWallet(userId);

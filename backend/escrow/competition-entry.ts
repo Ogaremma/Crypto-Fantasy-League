@@ -2,17 +2,20 @@ import 'server-only';
 
 import { getSupabaseServiceClient } from '@backend/supabase/server';
 import {
+  assertRpcIsBaseSepolia,
+  createBaseSepoliaEscrowReadClient,
   getConfiguredEscrowAddress,
   verifyEscrowTransactionOnChain,
   type VerifiedEscrowTxReceipt,
 } from '@backend/escrow/client';
+import { assertTestnetOnly } from '@/lib/config';
 import {
   BASE_SEPOLIA_CHAIN_ID,
   BASE_SEPOLIA_USDC_ADDRESS,
   MIN_DEPOSIT_CONFIRMATIONS,
   USDC_DECIMALS,
 } from '@/lib/custodial-usdc';
-import { assertBaseSepoliaEscrowConfig } from '@/lib/escrow-abi';
+import { assertBaseSepoliaEscrowConfig, ERC20_METADATA_ABI } from '@/lib/escrow-abi';
 import { BPS_DENOMINATOR, PLATFORM_FEE_BPS, validateFlexibleStakeAmount } from '@/lib/prize-pool';
 
 export interface InAppCompetitionEntryPlan {
@@ -33,8 +36,88 @@ export interface InAppCompetitionEntryPlan {
  * Paid USDC competition entry remains fail-closed (disabled) until all required
  * integration checks, signing infrastructure, and explicit operator authorization pass.
  */
-export function isPaidUsdcEntryEnabled(): boolean {
-  return false;
+export function isPaidUsdcEntryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PAID_USDC_ENTRIES_ENABLED === 'true';
+}
+
+/**
+ * Verifies on Base Sepolia RPC that the deployed CompetitionEscrow contract actually holds
+ * at least `minimumBaseUnits` of native Base Sepolia USDC.
+ */
+export async function verifyEscrowHoldsUsdc(
+  escrowAddress: `0x${string}`,
+  minimumBaseUnits: bigint,
+  rpcUrl?: string
+): Promise<{ ok: true; balanceBaseUnits: bigint } | { ok: false; error: string }> {
+  try {
+    assertTestnetOnly('CompetitionEscrow USDC balance check');
+    const client = createBaseSepoliaEscrowReadClient(rpcUrl);
+    await assertRpcIsBaseSepolia(client);
+    const balanceBaseUnits = await client.readContract({
+      address: BASE_SEPOLIA_USDC_ADDRESS,
+      abi: ERC20_METADATA_ABI,
+      functionName: 'balanceOf',
+      args: [escrowAddress],
+    });
+    if (balanceBaseUnits < minimumBaseUnits) {
+      return {
+        ok: false,
+        error: `CompetitionEscrow USDC balance (${balanceBaseUnits}) is below required minimum (${minimumBaseUnits}).`,
+      };
+    }
+    return { ok: true, balanceBaseUnits };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unable to verify escrow USDC balance.' };
+  }
+}
+
+/**
+ * Atomically locks a 5-tier squad snapshot as a 'pending' paid entry and reserves the stake
+ * (user_available -> user_reserved). Remains 'pending' until on-chain confirmation (>= 12 confs).
+ */
+export async function createPendingPaidCompetitionEntry(input: {
+  userId: string;
+  competitionId: string;
+  stakeBaseUnits: bigint;
+}): Promise<
+  | {
+      ok: true;
+      entryId: string;
+      squadId: string;
+      stakeBaseUnits: string;
+      escrowCompetitionId: string;
+      alreadyExists: boolean;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  try {
+    assertTestnetOnly('Paid USDC competition entry');
+    if (!isPaidUsdcEntryEnabled()) {
+      return { ok: false, status: 503, error: 'Paid USDC competition entries are disabled.' };
+    }
+    if (input.stakeBaseUnits <= 0n || input.stakeBaseUnits > 1_000_000_000n) {
+      return { ok: false, status: 400, error: 'Stake must be positive and within the 1,000 USDC pilot cap.' };
+    }
+    const service = getSupabaseServiceClient();
+    const { data, error } = await (service.rpc as any)('create_pending_paid_competition_entry', {
+      p_user_id: input.userId,
+      p_competition_id: input.competitionId,
+      p_stake_base_units: input.stakeBaseUnits.toString(),
+    });
+    if (error || !data) {
+      return { ok: false, status: 409, error: error?.message ?? 'Unable to reserve paid competition entry.' };
+    }
+    return {
+      ok: true,
+      entryId: String(data.entryId),
+      squadId: String(data.squadId),
+      stakeBaseUnits: String(data.stakeBaseUnits),
+      escrowCompetitionId: String(data.escrowCompetitionId),
+      alreadyExists: Boolean(data.alreadyExists),
+    };
+  } catch (err) {
+    return { ok: false, status: 500, error: err instanceof Error ? err.message : 'Unable to reserve paid competition entry.' };
+  }
 }
 
 /**
