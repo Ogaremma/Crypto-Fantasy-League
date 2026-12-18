@@ -1,8 +1,15 @@
 'use client';
 
+import { useState } from 'react';
 import { useFormState, useFormStatus } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { formatUSDC, formatTimeRemaining, formatUtcTimestamp } from '@/lib/formatters';
+import {
+  confirmPendingAuthorizationOnce,
+  signBroadcastAndPollParticipantTx,
+  type ParticipantTxLifecycleStatus,
+} from '@/lib/participant-wallet-client';
 import type {
   CompetitionRow,
   CompetitionEntryRow,
@@ -63,6 +70,11 @@ export default function CompetitionDetailClient({
   coins,
   leaderboard,
   adminContributions = [],
+  paidEntryEnabled = false,
+  participantTxEnabled = false,
+  availableUsdcBaseUnitsStr = '0',
+  activePasskeyId = null,
+  walletAddress = null,
 }: {
   competition: CompetitionRow | null;
   loadError: string | null;
@@ -75,9 +87,23 @@ export default function CompetitionDetailClient({
   coins: Coin[];
   leaderboard: LeaderboardLoadResult;
   adminContributions?: VerifiedAdminContributionRow[];
+  paidEntryEnabled?: boolean;
+  participantTxEnabled?: boolean;
+  availableUsdcBaseUnitsStr?: string;
+  activePasskeyId?: string | null;
+  walletAddress?: string | null;
 }) {
+  const router = useRouter();
   const [joinState, joinAction] = useFormState(joinCompetitionAction, initialJoinState);
   const [leaveState, leaveAction] = useFormState(leaveCompetitionAction, initialJoinState);
+  const [paidStepState, setPaidStepState] = useState<{
+    status: ParticipantTxLifecycleStatus;
+    step: 'idle' | 'reserve' | 'approve' | 'enter';
+    message: string | null;
+    txHash: string | null;
+    authorizationId: string | null;
+  }>({ status: 'idle', step: 'idle', message: null, txHash: null, authorizationId: null });
+  const [stakeInputUsdc, setStakeInputUsdc] = useState('');
 
   if (!competition) {
     return (
@@ -106,6 +132,153 @@ export default function CompetitionDetailClient({
   const minStake = Number(competition.min_entry_stake ?? 0);
   const maxStake = Number(competition.max_entry_stake ?? 0);
   const hasFlexibleStake = maxStake > minStake && maxStake > 0;
+  const availableUsdcBaseUnits = BigInt(availableUsdcBaseUnitsStr || '0');
+  const minStakeBaseUnits = hasFlexibleStake ? BigInt(Math.round(minStake * 1_000_000)) : entryFee;
+  const maxStakeBaseUnits = hasFlexibleStake ? BigInt(Math.round(maxStake * 1_000_000)) : entryFee;
+
+  function parseDesiredStakeBaseUnits(): bigint | null {
+    if (!hasFlexibleStake) return entryFee;
+    const raw = stakeInputUsdc.trim() || String(minStake);
+    const m = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(raw);
+    if (!m) return null;
+    return BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0'));
+  }
+
+  const desiredStakeBaseUnits = parseDesiredStakeBaseUnits();
+  const hasSufficientUsdc =
+    desiredStakeBaseUnits !== null &&
+    desiredStakeBaseUnits > 0n &&
+    desiredStakeBaseUnits >= minStakeBaseUnits &&
+    desiredStakeBaseUnits <= maxStakeBaseUnits &&
+    availableUsdcBaseUnits >= desiredStakeBaseUnits;
+  const canExecutePaidEntry =
+    paidEntryEnabled &&
+    participantTxEnabled &&
+    Boolean(competition.escrow_competition_id) &&
+    Boolean(walletAddress) &&
+    Boolean(activePasskeyId);
+
+  const runPaidEntryFlow = async (skipReserve: boolean) => {
+    if (!activePasskeyId) {
+      setPaidStepState({
+        status: 'failed',
+        step: 'idle',
+        message: 'Register a passkey on /wallet before entering a paid competition.',
+        txHash: null,
+        authorizationId: null,
+      });
+      return;
+    }
+    try {
+      if (!skipReserve) {
+        if (!desiredStakeBaseUnits || !hasSufficientUsdc) {
+          setPaidStepState({
+            status: 'failed',
+            step: 'reserve',
+            message: `Insufficient confirmed USDC. Available: ${formatUSDC(availableUsdcBaseUnits)} USDC.`,
+            txHash: null,
+            authorizationId: null,
+          });
+          return;
+        }
+        setPaidStepState({
+          status: 'pending',
+          step: 'reserve',
+          message: 'Reserving stake and locking 5-tier squad snapshot...',
+          txHash: null,
+          authorizationId: null,
+        });
+        const res = await fetch(`/api/competitions/${encodeURIComponent(competition.id)}/paid-entry`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ stakeBaseUnits: desiredStakeBaseUnits.toString() }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error || 'Unable to reserve paid competition entry.');
+        }
+      }
+
+      const approveRes = await signBroadcastAndPollParticipantTx({
+        passkeyId: activePasskeyId,
+        operation: { kind: 'approveEntry', competitionId: competition.id },
+        onUpdate: (u) =>
+          setPaidStepState((prev) => ({
+            status: u.status,
+            step: 'approve',
+            message: `Step 1/2 (Approve USDC): ${u.message}`,
+            txHash: u.txHash ?? prev.txHash,
+            authorizationId: prev.authorizationId,
+          })),
+      });
+      if (approveRes.status !== 'confirmed') {
+        setPaidStepState({
+          status: 'pending',
+          step: 'approve',
+          txHash: approveRes.txHash,
+          authorizationId: approveRes.authorizationId,
+          message: `USDC approval still pending (${approveRes.confirmations}/${approveRes.required} confirmations). Refresh status before continuing.`,
+        });
+        return;
+      }
+
+      const enterRes = await signBroadcastAndPollParticipantTx({
+        passkeyId: activePasskeyId,
+        operation: { kind: 'enter', competitionId: competition.id },
+        onUpdate: (u) =>
+          setPaidStepState((prev) => ({
+            status: u.status,
+            step: 'enter',
+            message: `Step 2/2 (Enter Escrow): ${u.message}`,
+            txHash: u.txHash ?? prev.txHash,
+            authorizationId: prev.authorizationId,
+          })),
+      });
+      setPaidStepState({
+        status: enterRes.status,
+        step: 'enter',
+        txHash: enterRes.txHash,
+        authorizationId: enterRes.authorizationId,
+        message:
+          enterRes.status === 'confirmed'
+            ? `Entry confirmed on Base Sepolia (${enterRes.confirmations}/${enterRes.required} confirmations).`
+            : `Escrow entry broadcasted; waiting for finality (${enterRes.confirmations}/${enterRes.required} confirmations).`,
+      });
+      router.refresh();
+    } catch (err) {
+      setPaidStepState((prev) => ({
+        status: 'failed',
+        step: prev.step,
+        txHash: prev.txHash,
+        authorizationId: prev.authorizationId,
+        message: err instanceof Error ? err.message : 'Paid competition entry failed.',
+      }));
+    }
+  };
+
+  const handleRecheckPaidEntry = async () => {
+    if (!paidStepState.authorizationId) return;
+    setPaidStepState((prev) => ({ ...prev, status: 'pending', message: 'Checking Base Sepolia confirmations...' }));
+    try {
+      const res = await confirmPendingAuthorizationOnce(paidStepState.authorizationId);
+      setPaidStepState((prev) => ({
+        ...prev,
+        status: res.status,
+        txHash: res.txHash,
+        message:
+          res.status === 'confirmed'
+            ? `Confirmed (${res.confirmations}/${res.required} confirmations).`
+            : `Pending (${res.confirmations}/${res.required} confirmations).`,
+      }));
+      if (res.status === 'confirmed') router.refresh();
+    } catch (err) {
+      setPaidStepState((prev) => ({
+        ...prev,
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Confirmation check failed.',
+      }));
+    }
+  };
   const verifiedAdminBaseUnits = adminContributions
     .filter((c) => c.verification_status === 'verified_onchain')
     .reduce((sum, c) => sum + BigInt(c.amount_base_units || '0'), 0n);
@@ -211,7 +384,56 @@ export default function CompetitionDetailClient({
                       </div>
                     ))}
                   </div>
-                  {myEntry.status === 'pending' && <div className="rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-3 text-xs leading-relaxed text-[var(--color-text-primary)]">Pending entries are not financially confirmed. Paid USDC verification is not enabled.</div>}
+                  {myEntry.status === 'pending' && (
+                    <div className="space-y-2 rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-3 text-xs leading-relaxed text-[var(--color-text-primary)]">
+                      <div>
+                        Pending entry: stake is reserved, but on-chain CompetitionEscrow confirmation (&ge;12 confirmations) is still required.
+                      </div>
+                      {isOpen && canExecutePaidEntry ? (
+                        <button
+                          type="button"
+                          disabled={paidStepState.status === 'pending'}
+                          onClick={() => runPaidEntryFlow(true)}
+                          className="btn-primary btn-sm"
+                        >
+                          {paidStepState.status === 'pending' ? 'Processing...' : 'Complete Escrow Approval & Entry (Passkey)'}
+                        </button>
+                      ) : !paidEntryEnabled ? (
+                        <div className="text-[var(--color-text-secondary)]">Paid USDC verification is not enabled on this environment.</div>
+                      ) : null}
+                    </div>
+                  )}
+                  {paidStepState.status !== 'idle' && paidStepState.message && myEntry && (
+                    <div
+                      className={`mt-3 rounded-xl border p-3 text-xs ${
+                        paidStepState.status === 'confirmed'
+                          ? 'border-[var(--color-positive)] text-[var(--color-positive)]'
+                          : paidStepState.status === 'failed'
+                            ? 'border-[var(--color-negative)] text-[var(--color-negative)]'
+                            : 'border-[var(--color-warning)] text-[var(--color-warning)]'
+                      }`}
+                    >
+                      <span className="font-semibold uppercase">Status: {paidStepState.status}</span> — {paidStepState.message}
+                      {paidStepState.txHash ? (
+                        <>
+                          {' '}
+                          <a
+                            href={`https://sepolia.basescan.org/tx/${paidStepState.txHash}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono underline"
+                          >
+                            {paidStepState.txHash.slice(0, 10)}…
+                          </a>
+                        </>
+                      ) : null}
+                      {paidStepState.status === 'pending' && paidStepState.authorizationId ? (
+                        <button type="button" onClick={handleRecheckPaidEntry} className="ml-3 underline">
+                          Refresh Status
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
                   {canLeaveBeforeLock && (
                     <form action={leaveAction} className="mt-4 space-y-2 border-t border-[var(--color-border)] pt-4">
                       <input type="hidden" name="competitionId" value={competition.id} />
@@ -249,7 +471,102 @@ export default function CompetitionDetailClient({
                   </div>
                   <p className="mb-4 text-sm text-[var(--color-text-secondary)]">Total salary: <span className="font-mono font-medium text-[var(--color-text-primary)]">{draftSquad.totalFP} / 500</span></p>
                   {!authenticated && <p className="mb-3 text-sm text-[var(--color-text-secondary)]">Sign in to join this competition.</p>}
-                  {isOpen && entryFee > 0n && <div className="rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-4 text-sm leading-relaxed">Paid USDC entry is not enabled yet. No payment will be taken and no paid entry can be confirmed.</div>}
+                  {isOpen && entryFee > 0n && (
+                    !paidEntryEnabled || !participantTxEnabled ? (
+                      <div className="rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-4 text-sm leading-relaxed">
+                        Paid USDC entry is not enabled yet. No payment will be taken and no paid entry can be confirmed.
+                      </div>
+                    ) : !competition.escrow_competition_id ? (
+                      <div className="rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-4 text-sm leading-relaxed">
+                        This competition is not linked to CompetitionEscrow on Base Sepolia yet.
+                      </div>
+                    ) : !walletAddress || !activePasskeyId ? (
+                      <div className="rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-bg)] p-4 text-sm leading-relaxed">
+                        <p>
+                          {!walletAddress
+                            ? 'Provision your Base Sepolia in-app wallet first.'
+                            : 'Register a Turnkey passkey on your wallet before entering a paid competition.'}
+                        </p>
+                        <Link href="/wallet" className="btn-outline btn-sm mt-2 inline-flex">
+                          Go to Wallet Setup
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[var(--color-text-secondary)]">Confirmed Available USDC</span>
+                          <span className="font-mono font-semibold text-[var(--color-text-primary)]">
+                            {formatUSDC(availableUsdcBaseUnits)} USDC
+                          </span>
+                        </div>
+                        {hasFlexibleStake ? (
+                          <div className="space-y-1">
+                            <label className="block text-[var(--color-text-secondary)]">
+                              Stake Amount ({minStake}–{maxStake} USDC)
+                            </label>
+                            <input
+                              value={stakeInputUsdc}
+                              onChange={(e) => setStakeInputUsdc(e.target.value)}
+                              placeholder={String(minStake)}
+                              inputMode="decimal"
+                              className="input w-full text-xs font-mono"
+                              disabled={paidStepState.status === 'pending'}
+                            />
+                          </div>
+                        ) : null}
+                        {!hasSufficientUsdc ? (
+                          <div className="text-[var(--color-negative)]">
+                            Insufficient confirmed USDC ({formatUSDC(availableUsdcBaseUnits)} available; need{' '}
+                            {formatUSDC(desiredStakeBaseUnits ?? minStakeBaseUnits)} USDC).{' '}
+                            <Link href="/wallet" className="underline">
+                              Deposit USDC on Wallet
+                            </Link>
+                          </div>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={!hasSufficientUsdc || paidStepState.status === 'pending'}
+                          onClick={() => runPaidEntryFlow(false)}
+                          className="btn-primary w-full disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                        >
+                          {paidStepState.status === 'pending'
+                            ? 'Processing...'
+                            : `Enter Paid Competition (${formatUSDC(desiredStakeBaseUnits ?? entryFee)} USDC)`}
+                        </button>
+                        {paidStepState.status !== 'idle' && paidStepState.message ? (
+                          <div
+                            className={`rounded-lg border p-2.5 ${
+                              paidStepState.status === 'confirmed'
+                                ? 'border-[var(--color-positive)] text-[var(--color-positive)]'
+                                : paidStepState.status === 'failed'
+                                  ? 'border-[var(--color-negative)] text-[var(--color-negative)]'
+                                  : 'border-[var(--color-warning)] text-[var(--color-warning)]'
+                            }`}
+                          >
+                            <span className="font-semibold uppercase">Status: {paidStepState.status}</span> — {paidStepState.message}
+                            {paidStepState.txHash ? (
+                              <>
+                                {' '}
+                                <a
+                                  href={`https://sepolia.basescan.org/tx/${paidStepState.txHash}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="font-mono underline"
+                                >
+                                  {paidStepState.txHash.slice(0, 10)}…
+                                </a>
+                              </>
+                            ) : null}
+                            {paidStepState.status === 'pending' && paidStepState.authorizationId ? (
+                              <button type="button" onClick={handleRecheckPaidEntry} className="ml-3 underline">
+                                Refresh Status
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  )}
                   {isOpen && entryFee === 0n && (
                     <form action={joinAction} className="space-y-3">
                       <input type="hidden" name="competitionId" value={competition.id} />

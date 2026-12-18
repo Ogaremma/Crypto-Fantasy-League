@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useFormState } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import {
   cancelCustodialWithdrawalAction,
   requestCustodialWithdrawalAction,
@@ -9,6 +10,12 @@ import {
 } from './actions';
 import { BASE_SEPOLIA_USDC_ADDRESS } from '@/lib/custodial-usdc';
 import { formatUSDC, formatUtcTimestamp } from '@/lib/formatters';
+import {
+  confirmPendingAuthorizationOnce,
+  enrollBrowserPasskey,
+  signBroadcastAndPollParticipantTx,
+  type ParticipantTxLifecycleStatus,
+} from '@/lib/participant-wallet-client';
 
 const initialState: WithdrawalRequestActionState = { ok: false, message: null, error: null };
 
@@ -39,6 +46,10 @@ export function CustodialUsdcActions({
   schemaAvailable,
   depositAddress,
   availableBaseUnitsStr,
+  depositVerificationEnabled = false,
+  passkeyEnrollmentEnabled = false,
+  participantTxEnabled = false,
+  initialPasskeys = [],
   withdrawals,
   transactions = [],
   prizeClaims = [],
@@ -46,6 +57,17 @@ export function CustodialUsdcActions({
   schemaAvailable: boolean;
   depositAddress: string | null;
   availableBaseUnitsStr: string;
+  depositVerificationEnabled?: boolean;
+  passkeyEnrollmentEnabled?: boolean;
+  participantTxEnabled?: boolean;
+  initialPasskeys?: Array<{
+    id: string;
+    credentialId: string;
+    rpId: string;
+    authenticatorName: string;
+    transports: string[];
+    createdAt: string;
+  }>;
   withdrawals: Array<{
     id: string;
     destinationAddress: string;
@@ -78,9 +100,32 @@ export function CustodialUsdcActions({
     createdAt: string;
   }>;
 }) {
+  const router = useRouter();
   const [copied, setCopied] = useState(false);
   const [state, formAction] = useFormState(requestCustodialWithdrawalAction, initialState);
   const [cancelState, cancelAction] = useFormState(cancelCustodialWithdrawalAction, initialState);
+
+  const [passkeys, setPasskeys] = useState(initialPasskeys);
+  const [passkeyLabel, setPasskeyLabel] = useState('My Base Sepolia Passkey');
+  const [passkeyState, setPasskeyState] = useState<{ status: ParticipantTxLifecycleStatus; message: string | null }>({
+    status: 'idle',
+    message: null,
+  });
+
+  const [depositTxHash, setDepositTxHash] = useState('');
+  const [depositState, setDepositState] = useState<{ status: ParticipantTxLifecycleStatus; message: string | null }>({
+    status: 'idle',
+    message: null,
+  });
+
+  const [txState, setTxState] = useState<{
+    status: ParticipantTxLifecycleStatus;
+    message: string | null;
+    txHash: string | null;
+    authorizationId: string | null;
+  }>({ status: 'idle', message: null, txHash: null, authorizationId: null });
+
+  const activePasskeyId = passkeys[0]?.id ?? null;
 
   const handleCopy = async () => {
     if (!depositAddress || typeof navigator === 'undefined') return;
@@ -92,6 +137,123 @@ export function CustodialUsdcActions({
       // Ignore clipboard failures
     }
   };
+
+  const handleEnrollPasskey = async () => {
+    setPasskeyState({ status: 'pending', message: 'Waiting for browser passkey prompt...' });
+    try {
+      const created = await enrollBrowserPasskey(passkeyLabel.trim() || 'CFL Base Sepolia Passkey');
+      setPasskeys((prev) => [created, ...prev]);
+      setPasskeyState({ status: 'confirmed', message: `Passkey "${created.authenticatorName}" registered for Base Sepolia approvals.` });
+      router.refresh();
+    } catch (err) {
+      setPasskeyState({
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Passkey registration failed.',
+      });
+    }
+  };
+
+  const handleVerifyDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const hash = depositTxHash.trim();
+    if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) {
+      setDepositState({ status: 'failed', message: 'Enter a valid 0x Base Sepolia transaction hash (66 characters).' });
+      return;
+    }
+    setDepositState({ status: 'pending', message: 'Verifying native Base Sepolia USDC transfer (>=12 confirmations)...' });
+    try {
+      const res = await fetch('/api/wallet/deposits/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ txHash: hash }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        setDepositState({ status: 'failed', message: json?.error || 'Deposit could not be verified yet.' });
+        return;
+      }
+      setDepositState({
+        status: 'confirmed',
+        message: `Deposit verified and credited (${json.creditedCount} transfer).`,
+      });
+      setDepositTxHash('');
+      router.refresh();
+    } catch (err) {
+      setDepositState({
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Deposit verification failed.',
+      });
+    }
+  };
+
+  const runParticipantTx = async (
+    operation:
+      | { kind: 'withdraw'; withdrawalId: string }
+      | { kind: 'claim'; competitionId: string }
+      | { kind: 'claimAggregate' }
+  ) => {
+    if (!activePasskeyId) {
+      setTxState({ status: 'failed', message: 'Register a passkey before signing transactions.', txHash: null, authorizationId: null });
+      return;
+    }
+    setTxState({ status: 'pending', message: 'Preparing transaction...', txHash: null, authorizationId: null });
+    try {
+      const result = await signBroadcastAndPollParticipantTx({
+        passkeyId: activePasskeyId,
+        operation,
+        onUpdate: (u) =>
+          setTxState((prev) => ({
+            status: u.status,
+            message: u.message,
+            txHash: u.txHash ?? prev.txHash,
+            authorizationId: prev.authorizationId,
+          })),
+      });
+      setTxState({
+        status: result.status,
+        txHash: result.txHash,
+        authorizationId: result.authorizationId,
+        message:
+          result.status === 'confirmed'
+            ? `Confirmed on Base Sepolia (${result.confirmations}/${result.required} confirmations).`
+            : `Pending finality (${result.confirmations}/${result.required} confirmations). Use Refresh Status below.`,
+      });
+      router.refresh();
+    } catch (err) {
+      setTxState((prev) => ({
+        status: 'failed',
+        txHash: prev.txHash,
+        authorizationId: prev.authorizationId,
+        message: err instanceof Error ? err.message : 'Transaction failed.',
+      }));
+    }
+  };
+
+  const handleRecheckPendingTx = async () => {
+    if (!txState.authorizationId) return;
+    setTxState((prev) => ({ ...prev, status: 'pending', message: 'Checking Base Sepolia confirmations...' }));
+    try {
+      const res = await confirmPendingAuthorizationOnce(txState.authorizationId);
+      setTxState({
+        status: res.status,
+        txHash: res.txHash,
+        authorizationId: txState.authorizationId,
+        message:
+          res.status === 'confirmed'
+            ? `Confirmed on Base Sepolia (${res.confirmations}/${res.required} confirmations).`
+            : `Still pending (${res.confirmations}/${res.required} confirmations).`,
+      });
+      if (res.status === 'confirmed') router.refresh();
+    } catch (err) {
+      setTxState((prev) => ({
+        ...prev,
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Confirmation check failed.',
+      }));
+    }
+  };
+
+  const claimablePrizes = prizeClaims.filter((c) => c.status === 'claimable');
 
   return (
     <div className="space-y-4">
@@ -109,9 +271,11 @@ export function CustodialUsdcActions({
         <p className="mt-1.5">
           {depositAddress ? (
             <>
-              Receive-only address for native Base Sepolia USDC (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>){' '}
-              <span className="font-mono font-semibold text-[var(--color-text-primary)]">{depositAddress}</span>.
-              Signing is disabled. Wait for deposit monitoring and withdrawal support before sending funds.
+              Base Sepolia native USDC address (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>):{' '}
+              <span className="font-mono font-semibold text-[var(--color-text-primary)] break-all">{depositAddress}</span>.
+              {depositVerificationEnabled
+                ? ' Deposits credit automatically after 12 Base Sepolia confirmations, or paste a confirmed tx hash below to verify immediately.'
+                : ' Signing and automatic deposit verification remain disabled until enabled for Base Sepolia testing.'}
             </>
           ) : (
             <>
@@ -121,7 +285,137 @@ export function CustodialUsdcActions({
             </>
           )}
         </p>
+        {depositAddress && depositVerificationEnabled ? (
+          <form onSubmit={handleVerifyDeposit} className="mt-3 flex flex-col gap-2 border-t border-[var(--color-border)] pt-3 sm:flex-row">
+            <input
+              value={depositTxHash}
+              onChange={(e) => setDepositTxHash(e.target.value)}
+              placeholder="Paste Base Sepolia USDC deposit tx hash (0x...)"
+              className="input flex-1 text-xs font-mono"
+              disabled={depositState.status === 'pending'}
+            />
+            <button
+              type="submit"
+              disabled={depositState.status === 'pending'}
+              className="btn-outline btn-sm shrink-0"
+            >
+              {depositState.status === 'pending' ? 'Verifying...' : 'Verify Deposit'}
+            </button>
+          </form>
+        ) : null}
+        {depositState.status !== 'idle' && depositState.message ? (
+          <p
+            className={`mt-2 text-xs ${
+              depositState.status === 'confirmed'
+                ? 'text-[var(--color-positive)]'
+                : depositState.status === 'failed'
+                  ? 'text-[var(--color-negative)]'
+                  : 'text-[var(--color-warning)]'
+            }`}
+          >
+            Status: <span className="uppercase font-semibold">{depositState.status}</span> — {depositState.message}
+          </p>
+        ) : null}
       </div>
+
+      {depositAddress ? (
+        <div className="card-glass p-4 sm:p-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-[var(--color-text-primary)]">
+                Turnkey Passkey Signing (Base Sepolia)
+              </p>
+              <p className="mt-0.5 text-[var(--color-text-muted)]">
+                Private keys never enter the app or database. Register a device passkey to approve USDC escrow entries, prize claims, and withdrawals.
+              </p>
+            </div>
+            <span className={passkeys.length > 0 ? 'badge-success' : 'badge-default'}>
+              {passkeys.length > 0 ? `${passkeys.length} Passkey Active` : 'No Passkey Registered'}
+            </span>
+          </div>
+          {passkeyEnrollmentEnabled ? (
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input
+                value={passkeyLabel}
+                onChange={(e) => setPasskeyLabel(e.target.value)}
+                placeholder="Passkey device label"
+                className="input flex-1 text-xs"
+                disabled={passkeyState.status === 'pending'}
+              />
+              <button
+                type="button"
+                onClick={handleEnrollPasskey}
+                disabled={passkeyState.status === 'pending'}
+                className="btn-outline btn-sm shrink-0"
+              >
+                {passkeyState.status === 'pending' ? 'Registering...' : 'Register Passkey'}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-2 text-[var(--color-text-muted)]">
+              Passkey enrollment is currently disabled on this environment.
+            </p>
+          )}
+          {passkeyState.status !== 'idle' && passkeyState.message ? (
+            <p
+              className={`mt-2 text-xs ${
+                passkeyState.status === 'confirmed'
+                  ? 'text-[var(--color-positive)]'
+                  : passkeyState.status === 'failed'
+                    ? 'text-[var(--color-negative)]'
+                    : 'text-[var(--color-warning)]'
+              }`}
+            >
+              Status: <span className="uppercase font-semibold">{passkeyState.status}</span> — {passkeyState.message}
+            </p>
+          ) : null}
+          {passkeys.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-[11px] text-[var(--color-text-muted)]">
+              {passkeys.map((pk) => (
+                <li key={pk.id} className="font-mono">
+                  {pk.authenticatorName} · RP: {pk.rpId} · {formatUtcTimestamp(pk.createdAt)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      {txState.status !== 'idle' && txState.message ? (
+        <div
+          className={`card-glass p-4 text-xs ${
+            txState.status === 'confirmed'
+              ? 'border-[var(--color-positive)] text-[var(--color-positive)]'
+              : txState.status === 'failed'
+                ? 'border-[var(--color-negative)] text-[var(--color-negative)]'
+                : 'border-[var(--color-warning)] text-[var(--color-warning)]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold uppercase">Transaction {txState.status}:</span> {txState.message}
+              {txState.txHash ? (
+                <>
+                  {' '}
+                  <a
+                    href={`https://sepolia.basescan.org/tx/${txState.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono underline"
+                  >
+                    {txState.txHash.slice(0, 10)}…
+                  </a>
+                </>
+              ) : null}
+            </div>
+            {txState.status === 'pending' && txState.authorizationId ? (
+              <button type="button" onClick={handleRecheckPendingTx} className="btn-outline btn-sm">
+                Refresh Status
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {schemaAvailable ? (
         <div className="card-glass p-4 sm:p-5">
@@ -163,9 +457,27 @@ export function CustodialUsdcActions({
           </form>
 
           <div className="mt-4 overflow-x-auto border-t border-[var(--color-border)] pt-4">
-            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-tertiary)]">
-              Competition Prize Claims &amp; Credit Status
-            </h4>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                Competition Prize Claims &amp; Credit Status
+              </h4>
+              {participantTxEnabled && activePasskeyId && claimablePrizes.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={txState.status === 'pending'}
+                  onClick={() =>
+                    runParticipantTx(
+                      claimablePrizes.length > 1
+                        ? { kind: 'claimAggregate' }
+                        : { kind: 'claim', competitionId: claimablePrizes[0].competitionId }
+                    )
+                  }
+                  className="btn-outline btn-sm"
+                >
+                  {claimablePrizes.length > 1 ? 'Claim All Prizes (Passkey)' : 'Claim Prize (Passkey)'}
+                </button>
+              ) : null}
+            </div>
             {prizeClaims.length === 0 ? (
               <p className="py-3 text-xs text-[var(--color-text-muted)]">
                 No competition prize allocations recorded yet.
@@ -271,12 +583,24 @@ export function CustodialUsdcActions({
                       <td className="py-2 pr-3 capitalize text-[var(--color-text-primary)]">{w.status.replaceAll('_', ' ')}</td>
                       <td className="py-2 text-right">
                         {w.status === 'signing_disabled' || w.status === 'queued' ? (
-                          <form action={cancelAction}>
-                            <input type="hidden" name="withdrawalId" value={w.id} />
-                            <button type="submit" className="text-xs font-medium text-[var(--color-accent)] hover:underline">
-                              Cancel &amp; Release
-                            </button>
-                          </form>
+                          <div className="inline-flex items-center gap-3">
+                            {participantTxEnabled && activePasskeyId && !w.txHash ? (
+                              <button
+                                type="button"
+                                disabled={txState.status === 'pending'}
+                                onClick={() => runParticipantTx({ kind: 'withdraw', withdrawalId: w.id })}
+                                className="text-xs font-medium text-[var(--color-positive)] hover:underline"
+                              >
+                                Sign &amp; Send
+                              </button>
+                            ) : null}
+                            <form action={cancelAction}>
+                              <input type="hidden" name="withdrawalId" value={w.id} />
+                              <button type="submit" className="text-xs font-medium text-[var(--color-accent)] hover:underline">
+                                Cancel &amp; Release
+                              </button>
+                            </form>
+                          </div>
                         ) : w.txHash ? (
                           <a
                             href={`https://sepolia.basescan.org/tx/${w.txHash}`}

@@ -1,8 +1,11 @@
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@backend/auth/guards';
-import { isSupabaseConfigured } from '@/lib/config';
+import { isDepositWatcherEnabled, isSupabaseConfigured } from '@/lib/config';
 import { loadPointsWalletForCurrentUser, type PointsWalletSnapshot } from '@backend/wallet/data';
 import { loadCustodialUsdcWalletForCurrentUser } from '@backend/custodial-usdc/service';
+import { isTurnkeyPasskeyEnrollmentEnabled, listActivePasskeysForUser } from '@backend/wallet/passkey';
+import { isParticipantTxEnabled } from '@backend/wallet/tx-authorization';
+import { isPaidUsdcEntryEnabled } from '@backend/escrow/competition-entry';
 import { formatUSDC } from '@/lib/formatters';
 import { AppHeader } from '@/components/app-header';
 import { BackButton } from '@/components/back-button';
@@ -28,10 +31,15 @@ export default async function WalletPage() {
   const user = await getCurrentUser();
   if (!user) redirect('/login?next=/wallet');
 
-  const [pointsWallet, custodialUsdc] = await Promise.all([
+  const [pointsWallet, custodialUsdc, passkeys] = await Promise.all([
     loadPointsWalletForCurrentUser(),
     loadCustodialUsdcWalletForCurrentUser(),
+    listActivePasskeysForUser(user.id),
   ]);
+  const depositVerificationEnabled = isDepositWatcherEnabled();
+  const passkeyEnrollmentEnabled = isTurnkeyPasskeyEnrollmentEnabled();
+  const participantTxEnabled = isParticipantTxEnabled();
+  const paidEntryEnabled = isPaidUsdcEntryEnabled();
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -75,7 +83,9 @@ export default async function WalletPage() {
                 </div>
                 <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                   {custodialUsdc.schemaAvailable
-                    ? 'Recorded USDC balance. Paid entry and on-chain sends are disabled.'
+                    ? paidEntryEnabled || participantTxEnabled
+                      ? 'Confirmed Base Sepolia USDC available for entries and withdrawals.'
+                      : 'Recorded USDC balance. Paid entry and on-chain sends are disabled.'
                     : 'Custodial USDC ledger is not enabled yet (distinct from 0 USDC)'}
                 </p>
               </div>
@@ -109,6 +119,10 @@ export default async function WalletPage() {
               schemaAvailable={custodialUsdc.schemaAvailable}
               depositAddress={custodialUsdc.depositAddress}
               availableBaseUnitsStr={custodialUsdc.availableBaseUnits.toString()}
+              depositVerificationEnabled={depositVerificationEnabled}
+              passkeyEnrollmentEnabled={passkeyEnrollmentEnabled}
+              participantTxEnabled={participantTxEnabled}
+              initialPasskeys={passkeys}
               withdrawals={custodialUsdc.withdrawals.map((w) => ({
                 id: w.id,
                 destinationAddress: w.destinationAddress,
