@@ -352,7 +352,8 @@ async function main() {
       console.log(`  reusing existing test user ${userId} bound to ${address}`);
     } else {
       const email = `e2e-${tag}-${runId}@test.local`;
-      const { data, error } = await supabase.auth.admin.createUser({ email, password: `REDACTED_E2E_TEST_PASSWORD`, email_confirm: true });
+      const generatedPassword = `E2e!${crypto.randomUUID().replaceAll('-', '')}aA1`;
+      const { data, error } = await supabase.auth.admin.createUser({ email, password: generatedPassword, email_confirm: true });
       if (error || !data?.user) throw new Error(`createUser ${tag} failed: ${error?.message}`);
       userId = data.user.id;
       const { error: pErr } = await supabase.from('profiles').upsert({ id: userId, username: `u_${tag}_${runId}`, display_name: `E2E ${tag}`, role: 'user', status: 'active' });

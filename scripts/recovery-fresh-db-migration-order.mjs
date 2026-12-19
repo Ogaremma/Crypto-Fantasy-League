@@ -160,9 +160,10 @@ const fixtureUserIds = [];
 try {
   for (let i = 0; i < 2; i++) {
     const tag = randomUUID().replaceAll('-', '').slice(0, 10);
+    const generatedPassword = `Pw!${randomUUID().replaceAll('-', '')}aA1`;
     const { data, error } = await admin.auth.admin.createUser({
       email: `db-order-${i}-${tag}@test.local`,
-      password: `REDACTED_E2E_TEST_PASSWORD`,
+      password: generatedPassword,
       email_confirm: true,
     });
     if (error || !data?.user) throw new Error(error?.message || 'fixture user create failed');
