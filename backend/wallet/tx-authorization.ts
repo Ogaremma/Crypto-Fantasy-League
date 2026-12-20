@@ -56,7 +56,8 @@ export type SerializedApprovalRequest = {
 };
 
 export function isParticipantTxEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.BASE_SEPOLIA_PARTICIPANT_TX_ENABLED === 'true';
+  const raw = (env.BASE_SEPOLIA_PARTICIPANT_TX_ENABLED ?? '').trim().replace(/^["']|["']$/g, '').trim();
+  return raw === 'true';
 }
 
 export function serializeApprovalRequest(req: ApprovalRequest): SerializedApprovalRequest {

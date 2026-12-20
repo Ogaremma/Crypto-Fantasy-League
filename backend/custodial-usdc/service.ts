@@ -55,6 +55,8 @@ export interface CustodialUsdcWalletSnapshot {
   reservedBaseUnits: bigint;
   withdrawalPendingBaseUnits: bigint;
   depositAddress: string | null;
+  walletProvisionStatus?: 'ready' | 'not_configured' | 'integration_pending' | 'error' | null;
+  walletProvisionMessage?: string | null;
   withdrawals: CustodialUsdcWithdrawalRow[];
   transactions: CustodialUsdcTransactionRow[];
   prizeClaims: CustodialUsdcPrizeClaimRow[];
@@ -181,6 +183,8 @@ export async function loadCustodialUsdcWalletForCurrentUser(): Promise<Custodial
       reservedBaseUnits: safeParseBigInt(data?.reservedBaseUnits),
       withdrawalPendingBaseUnits: safeParseBigInt(data?.withdrawalPendingBaseUnits),
       depositAddress: data?.depositAddress ?? provisioned?.address ?? null,
+      walletProvisionStatus: provisioned?.status ?? (data?.depositAddress ? 'ready' : null),
+      walletProvisionMessage: provisioned && !provisioned.ok ? provisioned.message : null,
       withdrawals,
       transactions,
       prizeClaims,

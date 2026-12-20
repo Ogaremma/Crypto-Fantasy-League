@@ -9,6 +9,7 @@ import {
   turnkeyListUsers,
   type TurnkeyAuthenticatorTransport,
 } from '@backend/wallet/turnkey';
+import { redactSensitive } from '@backend/signing/policy';
 import { isSupabaseConfigured } from '@/lib/config';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -37,8 +38,19 @@ export interface PublicWalletPasskey {
   createdAt: string;
 }
 
+function stripQuotes(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function isTurnkeyPasskeyEnrollmentEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.TURNKEY_PASSKEY_ENABLED === 'true' && env.TURNKEY_PROVISIONING_ENABLED === 'true';
+  return stripQuotes(env.TURNKEY_PASSKEY_ENABLED) === 'true' && stripQuotes(env.TURNKEY_PROVISIONING_ENABLED) === 'true';
 }
 
 export function resolveExpectedRpId(env: NodeJS.ProcessEnv = process.env): string {
@@ -245,11 +257,15 @@ export async function registerTurnkeyPasskey(input: {
 
   let turnkeyUserId = String(wallet.provider_root_user_id || '');
   if (!turnkeyUserId) {
-    const users = await turnkeyListUsers({ cfg, organizationId: String(subOrgId) });
-    if (users.length === 0) {
+    try {
+      const users = await turnkeyListUsers({ cfg, organizationId: String(subOrgId) });
+      if (users.length === 0) {
+        return { ok: false, status: 502, error: 'Unable to resolve Turnkey sub-organization root user.' };
+      }
+      turnkeyUserId = users[0].userId;
+    } catch {
       return { ok: false, status: 502, error: 'Unable to resolve Turnkey sub-organization root user.' };
     }
-    turnkeyUserId = users[0].userId;
   }
 
   const transports = normalizeTransports(input.transports);
@@ -269,10 +285,17 @@ export async function registerTurnkeyPasskey(input: {
       },
     });
   } catch (err) {
+    const raw = (err instanceof Error ? err.message : 'Turnkey authenticator registration failed.')
+      .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED_PEM]')
+      .replace(/\b[a-fA-F0-9]{64,}\b/g, '[REDACTED_HEX]');
+    const safe = (redactSensitive(raw) ?? 'Turnkey authenticator registration failed.')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200);
     return {
       ok: false,
       status: 502,
-      error: err instanceof Error ? err.message.slice(0, 200) : 'Turnkey authenticator registration failed.',
+      error: safe || 'Turnkey authenticator registration failed.',
     };
   }
 
