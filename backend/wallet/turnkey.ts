@@ -28,8 +28,19 @@ type TurnkeyP256ApiKey = {
   privateKey: crypto.KeyObject;
 };
 
+function stripWrappingQuotes(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function normalizeHex(value: string): string {
-  return value.trim().replace(/^0x/i, '').toLowerCase();
+  return stripWrappingQuotes(value).replace(/^0x/i, '').toLowerCase();
 }
 
 function isHex(value: string): boolean {
@@ -40,19 +51,36 @@ function base64UrlEncode(buf: Uint8Array): string {
   return Buffer.from(buf).toString('base64url');
 }
 
-function normalizeTurnkeyPublicKey(value: string): string {
+export function normalizeTurnkeyPublicKey(value: string): string {
   const hex = normalizeHex(value);
-  if (!isHex(hex) || hex.length !== 66 || !/^0[23]/.test(hex)) {
-    throw new Error('TURNKEY_API_PUBLIC_KEY must be a compressed P-256 hex public key.');
+  if (isHex(hex) && hex.length === 66 && /^0[23]/.test(hex)) {
+    return hex;
   }
-  return hex;
+  // Accept uncompressed 65-byte P-256 public key (04 || x || y) and compress it to 33 bytes,
+  // validating via Node crypto that the point lies on prime256v1.
+  if (isHex(hex) && hex.length === 130 && hex.startsWith('04')) {
+    const raw = Buffer.from(hex, 'hex');
+    const x = raw.subarray(1, 33);
+    const y = raw.subarray(33, 65);
+    try {
+      crypto.createPublicKey({
+        key: { kty: 'EC', crv: 'P-256', x: base64UrlEncode(x), y: base64UrlEncode(y) },
+        format: 'jwk',
+      });
+    } catch {
+      throw new Error('TURNKEY_API_PUBLIC_KEY must be a compressed P-256 hex public key.');
+    }
+    const prefix = (y[y.length - 1] & 1) === 0 ? '02' : '03';
+    return `${prefix}${x.toString('hex')}`;
+  }
+  throw new Error('TURNKEY_API_PUBLIC_KEY must be a compressed P-256 hex public key.');
 }
 
 export function parseTurnkeyP256ApiPrivateKey(apiPrivateKey: string): TurnkeyP256ApiKey {
-  const raw = apiPrivateKey.trim();
+  const raw = stripWrappingQuotes(apiPrivateKey).replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
   if (!raw) throw new Error('TURNKEY_API_PRIVATE_KEY is required.');
 
-  if (raw.includes('BEGIN PRIVATE KEY')) {
+  if (raw.includes('BEGIN PRIVATE KEY') || raw.includes('BEGIN EC PRIVATE KEY')) {
     const keyObject = crypto.createPrivateKey(raw);
     if (keyObject.asymmetricKeyType !== 'ec') {
       throw new Error('TURNKEY_API_PRIVATE_KEY must be a P-256 EC private key.');
@@ -113,20 +141,35 @@ export function resolveTurnkeyApiKeyPair(input: { apiPublicKey: string; apiPriva
 }
 
 export function getTurnkeyConfig(env: NodeJS.ProcessEnv = process.env): TurnkeyConfig | null {
-  const organizationId = env.TURNKEY_ORGANIZATION_ID?.trim();
-  const apiPublicKey = env.TURNKEY_API_PUBLIC_KEY?.trim();
-  const apiPrivateKey = env.TURNKEY_API_PRIVATE_KEY?.trim();
+  const organizationId = stripWrappingQuotes(env.TURNKEY_ORGANIZATION_ID);
+  const apiPublicKey = stripWrappingQuotes(env.TURNKEY_API_PUBLIC_KEY);
+  const apiPrivateKey = stripWrappingQuotes(env.TURNKEY_API_PRIVATE_KEY);
   if (!organizationId || !apiPublicKey || !apiPrivateKey) return null;
-  const limit = Number(env.TURNKEY_MAX_SIGNATURES_PER_MONTH ?? '25');
+  const limitRaw = stripWrappingQuotes(env.TURNKEY_MAX_SIGNATURES_PER_MONTH) || '25';
+  const limit = Number(limitRaw);
+  const baseUrlRaw = stripWrappingQuotes(env.TURNKEY_API_BASE_URL) || 'https://api.turnkey.com';
+  const defaultPathRaw = stripWrappingQuotes(env.TURNKEY_DEFAULT_WALLET_PATH) || "m/44'/60'/0'/0/0";
   return {
     organizationId,
     apiPublicKey,
     apiPrivateKey,
-    baseUrl: (env.TURNKEY_API_BASE_URL || 'https://api.turnkey.com').trim().replace(/\/$/, ''),
+    baseUrl: baseUrlRaw.replace(/\/$/, ''),
     defaultCurve: 'CURVE_SECP256K1',
-    defaultPath: (env.TURNKEY_DEFAULT_WALLET_PATH || "m/44'/60'/0'/0/0").trim(),
+    defaultPath: defaultPathRaw,
     signLimitPerMonth: Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 25,
   };
+}
+
+export class TurnkeyApiError extends Error {
+  readonly status: number;
+  readonly turnkeyCode: number | string | null;
+
+  constructor(message: string, status: number, turnkeyCode: number | string | null = null) {
+    super(message);
+    this.name = 'TurnkeyApiError';
+    this.status = status;
+    this.turnkeyCode = turnkeyCode;
+  }
 }
 
 export function isTurnkeyConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -154,23 +197,103 @@ export function buildTurnkeyStamp(payload: string, apiPublicKey: string, apiPriv
   return Buffer.from(JSON.stringify(stamp), 'utf8').toString('base64url');
 }
 
+const TURNKEY_HTTP_TIMEOUT_MS = 15_000;
+
 async function turnkeyPost<T>(cfg: TurnkeyConfig, path: string, body: Record<string, unknown>): Promise<T> {
   assertTurnkeyNeverForBroadcastService();
   const payload = JSON.stringify(body);
   const stamp = buildTurnkeyStamp(payload, cfg.apiPublicKey, cfg.apiPrivateKey);
-  const res = await fetch(`${cfg.baseUrl}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'X-Stamp': stamp },
-    body: payload,
-  });
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), TURNKEY_HTTP_TIMEOUT_MS) : null;
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Stamp': stamp },
+      body: payload,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (err) {
+    if (controller?.signal.aborted) {
+      throw new Error(`Turnkey API request timed out (${path})`);
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   const text = await res.text();
   let json: any = null;
   try { json = text ? JSON.parse(text) : null; } catch { /* ignore */ }
   if (!res.ok) {
+    const code = json?.code ?? null;
     const msg = json?.message || json?.error || `Turnkey API ${res.status}`;
-    throw new Error(msg);
+    throw new TurnkeyApiError(String(msg), res.status, code);
   }
   return json as T;
+}
+
+const PENDING_ACTIVITY_STATUSES = new Set(['ACTIVITY_STATUS_CREATED', 'ACTIVITY_STATUS_PENDING']);
+const TERMINAL_FAILED_ACTIVITY_STATUSES = new Set([
+  'ACTIVITY_STATUS_FAILED',
+  'ACTIVITY_STATUS_REJECTED',
+  'ACTIVITY_STATUS_CONSENSUS_NEEDED',
+  'ACTIVITY_STATUS_AUTHENTICATORS_NEEDED',
+]);
+
+export async function turnkeyGetActivity(input: {
+  cfg: TurnkeyConfig;
+  organizationId: string;
+  activityId: string;
+}): Promise<any> {
+  return turnkeyPost<any>(input.cfg, '/public/v1/query/get_activity', {
+    organizationId: input.organizationId,
+    activityId: input.activityId,
+  });
+}
+
+async function waitForTurnkeyActivityCompletion(input: {
+  cfg: TurnkeyConfig;
+  organizationId: string;
+  initialResponse: any;
+  maxPolls?: number;
+  pollIntervalMs?: number;
+}): Promise<any> {
+  let current = input.initialResponse;
+  let activity = current?.activity;
+  const maxPolls = input.maxPolls ?? 6;
+  const baseDelayMs = input.pollIntervalMs ?? 250;
+
+  for (let attempt = 0; attempt < maxPolls; attempt++) {
+    const status = typeof activity?.status === 'string' ? activity.status : '';
+    if (!PENDING_ACTIVITY_STATUSES.has(status)) {
+      break;
+    }
+    const activityId = typeof activity?.id === 'string' ? activity.id : '';
+    if (!activityId) break;
+    const delayMs = baseDelayMs === 0 ? 0 : Math.min(1000, baseDelayMs * (attempt + 1));
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    current = await turnkeyGetActivity({
+      cfg: input.cfg,
+      organizationId: input.organizationId,
+      activityId,
+    });
+    activity = current?.activity;
+  }
+
+  const finalStatus = typeof activity?.status === 'string' ? activity.status : '';
+  if (TERMINAL_FAILED_ACTIVITY_STATUSES.has(finalStatus)) {
+    const failureDetail =
+      typeof activity?.failure?.failureMessage === 'string' && activity.failure.failureMessage.trim()
+        ? `: ${activity.failure.failureMessage.trim()}`
+        : '';
+    throw new Error(`Turnkey activity ${finalStatus}${failureDetail}`);
+  }
+  if (PENDING_ACTIVITY_STATUSES.has(finalStatus)) {
+    throw new Error(`Turnkey activity still pending (${finalStatus})`);
+  }
+  return current;
 }
 
 export async function turnkeyWhoAmI(input: {
@@ -225,7 +348,10 @@ export async function turnkeyCreateSubOrganizationAndWallet(input: {
       rootQuorumThreshold,
       rootUsers: rootUsers.map((user) => ({
         userName: user.userName,
-        apiKeys: user.apiKeys,
+        apiKeys: user.apiKeys.map((k) => ({
+          ...k,
+          publicKey: normalizeTurnkeyPublicKey(k.publicKey),
+        })),
         authenticators: user.authenticators ?? [],
         oauthProviders: user.oauthProviders ?? [],
       })),
@@ -243,8 +369,17 @@ export async function turnkeyCreateSubOrganizationAndWallet(input: {
     },
   };
 
-  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/create_sub_organization', body);
-  const result = out?.activity?.result?.createSubOrganizationResultV9 ?? out?.result?.createSubOrganizationResultV9;
+  const initialOut = await turnkeyPost<any>(input.cfg, '/public/v1/submit/create_sub_organization', body);
+  const out = await waitForTurnkeyActivityCompletion({
+    cfg: input.cfg,
+    organizationId: input.cfg.organizationId,
+    initialResponse: initialOut,
+  });
+  const resultContainer = out?.activity?.result ?? out?.result;
+  const result =
+    resultContainer?.createSubOrganizationResultV9 ??
+    resultContainer?.createSubOrganizationResultV8 ??
+    resultContainer?.createSubOrganizationResultV7;
   const subOrganizationId = String(result?.subOrganizationId || '');
   const wallet = result?.wallet;
   const walletId = String(wallet?.walletId || '');
@@ -298,7 +433,12 @@ export async function turnkeySignRawPayload(input: {
       hashFunction: input.hashFunction,
     },
   };
-  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/sign_raw_payload', body);
+  const initialOut = await turnkeyPost<any>(input.cfg, '/public/v1/submit/sign_raw_payload', body);
+  const out = await waitForTurnkeyActivityCompletion({
+    cfg: input.cfg,
+    organizationId: input.organizationId,
+    initialResponse: initialOut,
+  });
   const result = out?.activity?.result?.signRawPayloadResult ?? out?.result?.signRawPayloadResult;
   const r = String(result?.r || '');
   const s = String(result?.s || '');
@@ -370,7 +510,12 @@ export async function turnkeyCreateAuthenticators(input: {
       ],
     },
   };
-  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/create_authenticators', body);
+  const initialOut = await turnkeyPost<any>(input.cfg, '/public/v1/submit/create_authenticators', body);
+  const out = await waitForTurnkeyActivityCompletion({
+    cfg: input.cfg,
+    organizationId: input.organizationId,
+    initialResponse: initialOut,
+  });
   const result = out?.activity?.result?.createAuthenticatorsResult ?? out?.result?.createAuthenticatorsResult;
   const ids = Array.isArray(result?.authenticatorIds) ? result.authenticatorIds.map((v: unknown) => String(v)).filter(Boolean) : [];
   if (ids.length === 0) {
@@ -397,7 +542,12 @@ export async function turnkeySignTransaction(input: {
       unsignedTransaction: input.unsignedTransactionHex.replace(/^0x/i, ''),
     },
   };
-  const out = await turnkeyPost<any>(input.cfg, '/public/v1/submit/sign_transaction', body);
+  const initialOut = await turnkeyPost<any>(input.cfg, '/public/v1/submit/sign_transaction', body);
+  const out = await waitForTurnkeyActivityCompletion({
+    cfg: input.cfg,
+    organizationId: orgId,
+    initialResponse: initialOut,
+  });
   const activity = out?.activity;
   const raw = activity?.result?.signTransactionResult?.signedTransaction ?? out?.result?.signTransactionResult?.signedTransaction;
   if ((activity?.status && activity.status !== 'ACTIVITY_STATUS_COMPLETED') || typeof raw !== 'string' || !/^(?:0x)?[0-9a-fA-F]+$/.test(raw)) {

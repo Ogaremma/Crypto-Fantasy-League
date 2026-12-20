@@ -45,6 +45,8 @@ function formatLedgerEntryLabel(entryType: string): string {
 export function CustodialUsdcActions({
   schemaAvailable,
   depositAddress,
+  walletProvisionStatus = null,
+  walletProvisionMessage = null,
   availableBaseUnitsStr,
   depositVerificationEnabled = false,
   passkeyEnrollmentEnabled = false,
@@ -56,6 +58,8 @@ export function CustodialUsdcActions({
 }: {
   schemaAvailable: boolean;
   depositAddress: string | null;
+  walletProvisionStatus?: 'ready' | 'not_configured' | 'integration_pending' | 'error' | null;
+  walletProvisionMessage?: string | null;
   availableBaseUnitsStr: string;
   depositVerificationEnabled?: boolean;
   passkeyEnrollmentEnabled?: boolean;
@@ -102,6 +106,12 @@ export function CustodialUsdcActions({
 }) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
+  const [provisionedAddress, setProvisionedAddress] = useState<string | null>(depositAddress);
+  const [provisionState, setProvisionState] = useState<{ status: ParticipantTxLifecycleStatus; message: string | null }>({
+    status: walletProvisionStatus === 'error' ? 'failed' : 'idle',
+    message: walletProvisionMessage,
+  });
+  const effectiveDepositAddress = depositAddress ?? provisionedAddress;
   const [state, formAction] = useFormState(requestCustodialWithdrawalAction, initialState);
   const [cancelState, cancelAction] = useFormState(cancelCustodialWithdrawalAction, initialState);
 
@@ -128,13 +138,36 @@ export function CustodialUsdcActions({
   const activePasskeyId = passkeys[0]?.id ?? null;
 
   const handleCopy = async () => {
-    if (!depositAddress || typeof navigator === 'undefined') return;
+    if (!effectiveDepositAddress || typeof navigator === 'undefined') return;
     try {
-      await navigator.clipboard.writeText(depositAddress);
+      await navigator.clipboard.writeText(effectiveDepositAddress);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Ignore clipboard failures
+    }
+  };
+
+  const handleProvisionWallet = async () => {
+    setProvisionState({ status: 'pending', message: 'Provisioning Base Sepolia in-app wallet...' });
+    try {
+      const res = await fetch('/api/wallet/provision', { method: 'POST' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.status !== 'ready' || !json?.address) {
+        setProvisionState({
+          status: 'failed',
+          message: json?.message || json?.error || 'Wallet provisioning did not complete. Please retry.',
+        });
+        return;
+      }
+      setProvisionedAddress(String(json.address));
+      setProvisionState({ status: 'confirmed', message: 'Base Sepolia in-app wallet is ready.' });
+      router.refresh();
+    } catch (err) {
+      setProvisionState({
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Wallet provisioning failed.',
+      });
     }
   };
 
@@ -262,30 +295,44 @@ export function CustodialUsdcActions({
           <p className="font-semibold text-[var(--color-text-primary)]">
             Deposit Base Sepolia USDC (No MetaMask Connection Needed)
           </p>
-          {depositAddress ? (
+          {effectiveDepositAddress ? (
             <button type="button" onClick={handleCopy} className="btn-outline btn-sm">
               {copied ? 'Copied' : 'Copy Address'}
+            </button>
+          ) : schemaAvailable ? (
+            <button
+              type="button"
+              onClick={handleProvisionWallet}
+              disabled={provisionState.status === 'pending'}
+              className="btn-outline btn-sm"
+            >
+              {provisionState.status === 'pending'
+                ? 'Provisioning...'
+                : walletProvisionStatus === 'error' || provisionState.status === 'failed'
+                  ? 'Retry Wallet Provisioning'
+                  : 'Provision In-App Wallet'}
             </button>
           ) : null}
         </div>
         <p className="mt-1.5">
-          {depositAddress ? (
+          {effectiveDepositAddress ? (
             <>
               Base Sepolia native USDC address (<span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span>):{' '}
-              <span className="font-mono font-semibold text-[var(--color-text-primary)] break-all">{depositAddress}</span>.
+              <span className="font-mono font-semibold text-[var(--color-text-primary)] break-all">{effectiveDepositAddress}</span>.
               {depositVerificationEnabled
                 ? ' Deposits credit automatically after 12 Base Sepolia confirmations, or paste a confirmed tx hash below to verify immediately.'
                 : ' Signing and automatic deposit verification remain disabled until enabled for Base Sepolia testing.'}
             </>
           ) : (
             <>
-              Deposit addresses and automated withdrawals are currently disabled while free-entry competitions run.
+              {provisionState.message ||
+                'In-app Base Sepolia deposit address is not provisioned yet.'}{' '}
               Native Base Sepolia USDC contract: <span className="font-mono">{BASE_SEPOLIA_USDC_ADDRESS}</span> (Chain
               ID 84532).
             </>
           )}
         </p>
-        {depositAddress && depositVerificationEnabled ? (
+        {effectiveDepositAddress && depositVerificationEnabled ? (
           <form onSubmit={handleVerifyDeposit} className="mt-3 flex flex-col gap-2 border-t border-[var(--color-border)] pt-3 sm:flex-row">
             <input
               value={depositTxHash}
@@ -318,7 +365,7 @@ export function CustodialUsdcActions({
         ) : null}
       </div>
 
-      {depositAddress ? (
+      {effectiveDepositAddress ? (
         <div className="card-glass p-4 sm:p-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

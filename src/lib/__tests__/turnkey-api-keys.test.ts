@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
-import { buildTurnkeyStamp, parseTurnkeyP256ApiPrivateKey, resolveTurnkeyApiKeyPair } from '@backend/wallet/turnkey';
+import {
+  buildTurnkeyStamp,
+  getTurnkeyConfig,
+  normalizeTurnkeyPublicKey,
+  parseTurnkeyP256ApiPrivateKey,
+  resolveTurnkeyApiKeyPair,
+} from '@backend/wallet/turnkey';
 
 function makeP256() {
   const ecdh = crypto.createECDH('prime256v1');
@@ -74,5 +80,47 @@ describe('Turnkey API key parsing/stamping', () => {
       Buffer.from(stamp.signature, 'hex')
     );
     expect(bad).toBe(false);
+  });
+
+  it('strips surrounding quotes in getTurnkeyConfig and unescapes PEM newlines', () => {
+    const k = makeP256();
+    const pem = String(k.privateKey.export({ format: 'pem', type: 'pkcs8' }));
+    const escapedPem = `"${pem.replace(/\n/g, '\\n')}"`;
+    const cfg = getTurnkeyConfig({
+      ...process.env,
+      TURNKEY_ORGANIZATION_ID: '"org-quoted-1"',
+      TURNKEY_API_PUBLIC_KEY: `"${k.publicCompressedHex}"`,
+      TURNKEY_API_PRIVATE_KEY: escapedPem,
+      TURNKEY_API_BASE_URL: '"https://api.turnkey.com/"',
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg?.organizationId).toBe('org-quoted-1');
+    expect(cfg?.baseUrl).toBe('https://api.turnkey.com');
+    const resolved = resolveTurnkeyApiKeyPair({
+      apiPublicKey: cfg!.apiPublicKey,
+      apiPrivateKey: cfg!.apiPrivateKey,
+    });
+    expect(resolved.publicKeyCompressedHex).toBe(k.publicCompressedHex);
+  });
+
+  it('compresses a valid 65-byte uncompressed P-256 public key and rejects off-curve points', () => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    const uncompressedHex = Buffer.from(ecdh.getPublicKey(undefined, 'uncompressed')).toString('hex');
+    const compressedHex = Buffer.from(ecdh.getPublicKey(undefined, 'compressed')).toString('hex');
+    expect(normalizeTurnkeyPublicKey(`0x${uncompressedHex}`)).toBe(compressedHex);
+
+    const bogusOffCurve = `04${'ff'.repeat(64)}`;
+    expect(() => normalizeTurnkeyPublicKey(bogusOffCurve)).toThrow(
+      'TURNKEY_API_PUBLIC_KEY must be a compressed P-256 hex public key.'
+    );
+  });
+
+  it('parses SEC1 EC PRIVATE KEY PEM with escaped newlines', () => {
+    const k = makeP256();
+    const sec1Pem = String(k.privateKey.export({ format: 'pem', type: 'sec1' }));
+    const escapedSec1 = `"${sec1Pem.replace(/\n/g, '\\n')}"`;
+    const parsed = parseTurnkeyP256ApiPrivateKey(escapedSec1);
+    expect(parsed.publicKeyCompressedHex).toBe(k.publicCompressedHex);
   });
 });

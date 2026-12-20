@@ -185,4 +185,110 @@ describe('Turnkey disposable sub-organization and wallet provisioning', () => {
       (globalThis as any).fetch = originalFetch;
     }
   });
+
+  it('polls get_activity when create_sub_organization returns ACTIVITY_STATUS_PENDING and completes', async () => {
+    const key = makeApiKey();
+    const cfg = getTurnkeyConfig({
+      ...process.env,
+      TURNKEY_ORGANIZATION_ID: 'org-test',
+      TURNKEY_API_PUBLIC_KEY: key.publicHex,
+      TURNKEY_API_PRIVATE_KEY: key.privateHex,
+    });
+    if (!cfg) throw new Error('missing test config');
+
+    const address = '0x64089395c7c17A33F95f82Ed868Ba0210058E145';
+    const originalFetch = (globalThis as any).fetch;
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          activity: {
+            id: 'act-pending-1',
+            status: 'ACTIVITY_STATUS_PENDING',
+            type: 'ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V8',
+            organizationId: 'org-test',
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          activity: {
+            id: 'act-pending-1',
+            status: 'ACTIVITY_STATUS_COMPLETED',
+            type: 'ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V8',
+            organizationId: 'org-test',
+            result: {
+              createSubOrganizationResultV9: {
+                subOrganizationId: 'suborg-polled',
+                wallet: { walletId: 'wallet-polled', addresses: [address] },
+                rootUserIds: ['root-user-polled'],
+              },
+            },
+          },
+        }),
+      });
+    (globalThis as any).fetch = fetchMock;
+
+    try {
+      const result = await turnkeyCreateSubOrganizationAndWallet({
+        cfg,
+        userId: 'user-pending',
+        rootUsers: [{
+          userName: 'Root User',
+          apiKeys: [{ apiKeyName: 'Root Key', publicKey: `0x${key.publicHex}`, curveType: 'API_KEY_CURVE_P256' }],
+        }],
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[1][0])).toBe('https://api.turnkey.com/public/v1/query/get_activity');
+      expect(result.subOrganizationId).toBe('suborg-polled');
+      expect(result.walletId).toBe('wallet-polled');
+      expect(result.address).toBe(address);
+      expect(result.rootUserIds).toEqual(['root-user-polled']);
+    } finally {
+      (globalThis as any).fetch = originalFetch;
+    }
+  });
+
+  it('surfaces a clear error when polled activity reaches ACTIVITY_STATUS_FAILED', async () => {
+    const key = makeApiKey();
+    const cfg = getTurnkeyConfig({
+      ...process.env,
+      TURNKEY_ORGANIZATION_ID: 'org-test',
+      TURNKEY_API_PUBLIC_KEY: key.publicHex,
+      TURNKEY_API_PRIVATE_KEY: key.privateHex,
+    });
+    if (!cfg) throw new Error('missing test config');
+
+    const originalFetch = (globalThis as any).fetch;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        activity: {
+          id: 'act-failed-1',
+          status: 'ACTIVITY_STATUS_FAILED',
+          failure: { failureMessage: 'sub-org limit reached' },
+        },
+      }),
+    });
+    (globalThis as any).fetch = fetchMock;
+
+    try {
+      await expect(turnkeyCreateSubOrganizationAndWallet({
+        cfg,
+        userId: 'user-failed',
+        rootUsers: [{
+          userName: 'Root User',
+          apiKeys: [{ apiKeyName: 'Root Key', publicKey: key.publicHex, curveType: 'API_KEY_CURVE_P256' }],
+        }],
+      })).rejects.toThrow('Turnkey activity ACTIVITY_STATUS_FAILED: sub-org limit reached');
+    } finally {
+      (globalThis as any).fetch = originalFetch;
+    }
+  });
 });

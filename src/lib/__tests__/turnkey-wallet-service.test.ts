@@ -396,4 +396,87 @@ describe('Turnkey wallet provisioning service and deposit binding', () => {
     expect(res.address).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  test('recovers a previously failed wallet row with no Turnkey refs and records sanitized diagnostics on error', async () => {
+    const fake = createFakeService({
+      initialWallet: {
+        id: 'w-failed-1',
+        user_id: userId,
+        provider: 'turnkey',
+        provider_sub_org_id: null,
+        provider_wallet_id: null,
+        provider_user_id: null,
+        address: null,
+        chain_id: 84532,
+        status: 'failed',
+        provisioning_state: 'pending',
+        last_error: 'turnkey_provisioning_failed',
+      },
+    });
+    getSupabaseServiceClientMock.mockReturnValue(fake.service);
+
+    // First attempt: Turnkey API returns HTTP 403 with error message -> persisted sanitized in last_error, lease cleared.
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ code: 7, message: 'permission denied for organization' }),
+    }) as any;
+
+    const failedAttempt = await provisionInAppWalletForUser(userId);
+    expect(failedAttempt.ok).toBe(false);
+    expect(failedAttempt.status).toBe('error');
+    expect(fake.getWallet()?.status).toBe('failed');
+    expect(fake.getWallet()?.last_error).toContain('turnkey_provisioning_failed: http_403: permission denied');
+    expect(fake.getWallet()?.provisioning_lease_id).toBeNull();
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
+
+    // Retry attempt: Turnkey succeeds -> failed row recovers to ready, deposit address bound, last_error cleared.
+    const fetchMock = mockTurnkeySuccess();
+    const recovered = await provisionInAppWalletForUser(userId);
+    expect(recovered.ok).toBe(true);
+    expect(recovered.status).toBe('ready');
+    expect(recovered.address).toBe(mintedAddress);
+    expect(fake.getWallet()?.status).toBe('ready');
+    expect(fake.getWallet()?.last_error).toBeNull();
+    expect(fake.getDeposit()?.deposit_address).toBe(mintedAddress);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('redacts unprefixed 64-hex secrets and PEM blocks from last_error on Turnkey failure', async () => {
+    const fake = createFakeService();
+    getSupabaseServiceClientMock.mockReturnValue(fake.service);
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const leakedHex = 'ab'.repeat(32);
+    const leakedPem = '-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMG\n-----END PRIVATE KEY-----';
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ message: `bad stamp ${leakedHex} ${leakedPem}` }),
+    }) as any;
+
+    const failedAttempt = await provisionInAppWalletForUser(userId);
+    expect(failedAttempt.ok).toBe(false);
+    expect(failedAttempt.status).toBe('error');
+    const storedErr = String(fake.getWallet()?.last_error ?? '');
+    expect(storedErr).not.toContain(leakedHex);
+    expect(storedErr).not.toContain('BEGIN PRIVATE KEY');
+    expect(storedErr).not.toContain('MIGHAgEAMBMG');
+    expect(storedErr).toContain('[REDACTED_HEX]');
+    expect(storedErr).toContain('[REDACTED_PEM]');
+    errSpy.mockRestore();
+  });
+
+  test('accepts quote-wrapped TURNKEY_PROVISIONING_ENABLED env value', async () => {
+    process.env.TURNKEY_PROVISIONING_ENABLED = '"true"';
+    const fake = createFakeService();
+    getSupabaseServiceClientMock.mockReturnValue(fake.service);
+    mockTurnkeySuccess();
+
+    const res = await provisionInAppWalletForUser(userId);
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe('ready');
+    expect(res.address).toBe(mintedAddress);
+  });
 });

@@ -118,6 +118,8 @@ export default async function WalletPage() {
             <CustodialUsdcActions
               schemaAvailable={custodialUsdc.schemaAvailable}
               depositAddress={custodialUsdc.depositAddress}
+              walletProvisionStatus={custodialUsdc.walletProvisionStatus ?? null}
+              walletProvisionMessage={custodialUsdc.walletProvisionMessage ?? null}
               availableBaseUnitsStr={custodialUsdc.availableBaseUnits.toString()}
               depositVerificationEnabled={depositVerificationEnabled}
               passkeyEnrollmentEnabled={passkeyEnrollmentEnabled}

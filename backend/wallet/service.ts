@@ -8,7 +8,30 @@ import {
   WALLET_PROVIDER,
 } from '@backend/wallet/provider';
 import { deriveBaseAddressFromXpub } from '@backend/wallet/xpub';
-import { getTurnkeyConfig, turnkeyCreateSubOrganizationAndWallet } from '@backend/wallet/turnkey';
+import { getTurnkeyConfig, TurnkeyApiError, turnkeyCreateSubOrganizationAndWallet } from '@backend/wallet/turnkey';
+import { redactSensitive } from '@backend/signing/policy';
+
+function stripQuotes(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function formatSafeTurnkeyProvisioningError(err: unknown): string {
+  const statusTag = err instanceof TurnkeyApiError ? `http_${err.status}: ` : '';
+  const raw = (err instanceof Error ? err.message : 'unknown_error')
+    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED_PEM]')
+    .replace(/\b[a-fA-F0-9]{64,}\b/g, '[REDACTED_HEX]');
+  const redacted = (redactSensitive(raw) ?? 'unknown_error')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `turnkey_provisioning_failed: ${statusTag}${redacted}`.slice(0, 160);
+}
 
 const WALLET_SELECT = 'id, user_id, provider, provider_user_id, provider_wallet_id, address, chain_id, status';
 const WALLET_LOOKUP_SELECT = `${WALLET_SELECT}, provider_sub_org_id, provider_wallet_account_id, provisioning_state`;
@@ -215,10 +238,10 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
         };
       }
       const cfg = getTurnkeyConfig();
-      const rootPublicKey = process.env.TURNKEY_ROOT_USER_API_PUBLIC_KEY?.trim() || cfg?.apiPublicKey;
-      const rootUserName = process.env.TURNKEY_ROOT_USER_NAME?.trim() || 'CFL Wallet Root';
-      const rootApiKeyName = process.env.TURNKEY_ROOT_USER_API_KEY_NAME?.trim() || 'CFL Wallet Root Key';
-      const provisioningEnabled = process.env.TURNKEY_PROVISIONING_ENABLED === 'true';
+      const rootPublicKey = stripQuotes(process.env.TURNKEY_ROOT_USER_API_PUBLIC_KEY) || cfg?.apiPublicKey;
+      const rootUserName = stripQuotes(process.env.TURNKEY_ROOT_USER_NAME) || 'CFL Wallet Root';
+      const rootApiKeyName = stripQuotes(process.env.TURNKEY_ROOT_USER_API_KEY_NAME) || 'CFL Wallet Root Key';
+      const provisioningEnabled = stripQuotes(process.env.TURNKEY_PROVISIONING_ENABLED) === 'true';
       if (!provisioningEnabled) {
         const wallet = await ensureWalletRecord(userId, 'pending');
         return { ok: false, status: 'integration_pending', wallet, address: wallet?.address ?? null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
@@ -266,6 +289,7 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
       // Acquire an atomic DB provisioning lease when migration 20261218000013 is applied
       // so concurrent requests cannot create duplicate Turnkey sub-organizations.
       let usedLeaseRpc = false;
+      let claimedLeaseId: string | null = null;
       const claimRes = await (service.rpc as any)('claim_turnkey_wallet_provisioning', {
         p_user_id: userId,
         p_lease_seconds: 60,
@@ -273,6 +297,8 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
       if (!claimRes.error && claimRes.data && typeof claimRes.data === 'object') {
         usedLeaseRpc = true;
         const outcome = String((claimRes.data as { outcome?: string }).outcome || '');
+        const rawLeaseId = (claimRes.data as { leaseId?: unknown }).leaseId;
+        claimedLeaseId = typeof rawLeaseId === 'string' && rawLeaseId.trim() ? rawLeaseId.trim() : null;
         if (outcome === 'ready') {
           const existingReady = await readWallet(userId);
           if (existingReady?.address) {
@@ -366,11 +392,24 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
           }],
           rootQuorumThreshold: 1,
         });
-      } catch {
+      } catch (err) {
+        const safeError = formatSafeTurnkeyProvisioningError(err);
+        console.error('[WalletProvision][Turnkey]', safeError);
         const failPatch: Record<string, unknown> = usedLeaseRpc
-          ? { status: 'failed', last_error: 'turnkey_provisioning_failed', provisioning_lease_id: null, provisioning_lease_expires_at: null }
-          : { status: 'failed', last_error: 'turnkey_provisioning_failed' };
-        await (service.from('wallet_accounts') as any).update(failPatch).eq('user_id', userId);
+          ? {
+              status: 'failed',
+              provisioning_state: 'failed',
+              last_error: safeError,
+              provisioning_lease_id: null,
+              provisioning_lease_expires_at: null,
+            }
+          : { status: 'failed', last_error: safeError };
+        const updateQuery = (service.from('wallet_accounts') as any).update(failPatch).eq('user_id', userId);
+        if (usedLeaseRpc && claimedLeaseId && typeof updateQuery?.eq === 'function') {
+          await updateQuery.eq('provisioning_lease_id', claimedLeaseId);
+        } else {
+          await updateQuery;
+        }
         return { ok: false, status: 'error', wallet: await readWallet(userId), address: null, chainId: BASE_SEPOLIA_CHAIN_ID, provider: providerState.provider,
           message: 'Turnkey wallet provisioning failed. No address was assigned.' };
       }
@@ -379,7 +418,9 @@ export async function provisionInAppWalletForUser(userId: string): Promise<Provi
       const pendingRefs: Record<string, unknown> = {
         provider: 'turnkey',
         provider_user_id: provision.subOrganizationId,
+        provider_sub_org_id: provision.subOrganizationId,
         provider_wallet_id: provision.walletId,
+        provider_root_user_id: provision.rootUserIds?.[0] ?? null,
         chain_id: BASE_SEPOLIA_CHAIN_ID,
         status: 'pending',
         key_version: provision.keyVersion ? Number(provision.keyVersion) : null,

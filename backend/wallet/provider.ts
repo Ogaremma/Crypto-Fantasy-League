@@ -39,8 +39,19 @@ export function isXpubDepositDerivationConfigured(): boolean {
  * Strictly Base Sepolia (84532) during development, never requires external browser wallets,
  * never exposes swaps, and never returns secret values.
  */
+function stripQuotes(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getWalletProviderState(): WalletProviderState {
-  const requested = (process.env.IN_APP_WALLET_PROVIDER?.trim() || 'hd_xpub_ledger') as WalletProviderId;
+  const requested = (stripQuotes(process.env.IN_APP_WALLET_PROVIDER) || 'hd_xpub_ledger') as WalletProviderId;
 
   if (requested === 'hd_xpub_ledger') {
     const configured = isXpubDepositDerivationConfigured();
@@ -82,7 +93,7 @@ export function getWalletProviderState(): WalletProviderState {
   }
 
   if (requested === 'turnkey') {
-    const missing = ['TURNKEY_ORGANIZATION_ID','TURNKEY_API_PUBLIC_KEY','TURNKEY_API_PRIVATE_KEY'].filter((k)=>!process.env[k]?.trim());
+    const missing = ['TURNKEY_ORGANIZATION_ID','TURNKEY_API_PUBLIC_KEY','TURNKEY_API_PRIVATE_KEY'].filter((k)=>!stripQuotes(process.env[k]));
     const configured = missing.length === 0;
     return {
       provider: 'turnkey',
