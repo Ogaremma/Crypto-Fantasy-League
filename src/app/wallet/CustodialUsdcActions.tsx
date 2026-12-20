@@ -332,7 +332,7 @@ export function CustodialUsdcActions({
             </>
           )}
         </p>
-        {effectiveDepositAddress && depositVerificationEnabled ? (
+        {effectiveDepositAddress ? (
           <form onSubmit={handleVerifyDeposit} className="mt-3 flex flex-col gap-2 border-t border-[var(--color-border)] pt-3 sm:flex-row">
             <input
               value={depositTxHash}

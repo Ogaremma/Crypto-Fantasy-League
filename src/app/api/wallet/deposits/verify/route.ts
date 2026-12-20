@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentProfile, getCurrentUser } from '@backend/auth/guards';
 import { verifyAndCreditBaseSepoliaDeposit } from '@backend/custodial-usdc/service';
-import { isDepositWatcherEnabled, isSupabaseConfigured } from '@/lib/config';
+import { assertTestnetOnly, isSupabaseConfigured } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -10,8 +10,13 @@ export async function POST(request: Request) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
-  if (!isDepositWatcherEnabled()) {
-    return NextResponse.json({ error: 'USDC deposit verification is disabled.' }, { status: 503 });
+  try {
+    assertTestnetOnly('Base Sepolia USDC deposit verification');
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Deposit verification is unavailable.' },
+      { status: 503 }
+    );
   }
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
